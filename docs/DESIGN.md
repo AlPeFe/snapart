@@ -109,7 +109,27 @@ entry, un `<img>` roto devolvería HTML con 200 y el fallo sería invisible.
 - **firmar artefactos** (sigstore/minisign): pendiente; hoy la integridad se comprueba
   con `verify`, no hay autenticidad.
 
-## 7. Lo que NO hace
+## 7. Formato y memoria (medido)
+
+Un `.snap` es un ZIP con deflate (método 8) y un `manifest.json` dentro: legible por
+`unzip -l`, 7-Zip o el explorador de Windows.
+
+El visor nunca carga el artefacto completo. `zipfile` lee el directorio central (unos KB)
+y descomprime **solo el miembro pedido**, así que el RSS no depende del tamaño del
+artefacto:
+
+| artefacto | RSS del servidor |
+|---|---|
+| página de 529 KB | 22,9 MB |
+| sitio de 5,1 MB (53 ficheros) | 23,0 MB |
+
+Reparto: ~14 MB el intérprete, ~6 MB stdlib, resto del proceso. El reparto se midió
+moviendo los imports caros (`urllib.request`, `subprocess`, `shutil`, `hashlib`,
+`tempfile`, `webbrowser`, `platform`, `secrets`, `mimetypes`) a imports locales: eso
+bajó `view` de 26,6 MB / 102 ms a 22,9 MB / 85 ms. Por debajo de ~15 MB haría falta un
+binario nativo.
+
+## 8. Lo que NO hace
 
 - No ejecuta JavaScript en modo `site` (wget no lo hace): las SPA salen vacías.
 - No sustituye a un archivo WARC cuando hace falta *replay* con URLs reescritas.

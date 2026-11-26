@@ -59,7 +59,9 @@ completo. El `index.json` se reescribe igual, bajo `flock`.
 | `create <url> --from-dir <dir>` | empaqueta algo ya descargado (import) |
 | `ls [--url U] [--json] [--limit N]` | catálogo |
 | `show <ref>` | manifest completo |
-| `serve <ref> [--port 8790] [--bind 0.0.0.0] [--open]` | sirve desde el zip, sin extraer |
+| `view <ref> [--port 0] [--open]` | servidor mínimo para mirar ya (arranque ~85 ms, 23 MB) |
+| `serve <ref> [--port 8790] [--bind 0.0.0.0]` | servidor completo para exponer en red |
+| `open <ref> [--serve]` | extrae a un temporal y abre el navegador; el proceso muere |
 | `get <ref> <dir>` | extrae |
 | `verify <ref>\|all` | recomputa hashes e id |
 | `push <ruta\|remoto:ruta>` | espeja el store (rclone si es remoto) |
@@ -109,16 +111,32 @@ inmutables y su nombre es su hash, replicarlos es un `copy` idempotente: no hay 
 ni versiones a medias, ni un objeto que pise a otro. Si se pierde `index.json`,
 `snapart reindex` lo reconstruye desde los objetos.
 
-## Servir
+## Servir y ver
 
 ```bash
-snapart serve <ref>                              # 127.0.0.1:8790
-snapart serve <ref> --bind 0.0.0.0 --port 8790   # expuesto en red
-snapart open <ref>                               # sirve y abre el navegador
+snapart open <ref>                               # extrae y abre el navegador (sin proceso residente)
+snapart view <ref> --open                        # servidor mínimo, arranque ~85 ms
+snapart serve <ref> --bind 0.0.0.0 --port 8790   # servidor completo, para red
 ```
 
 Es un proceso normal: se puede poner detrás de un proxy inverso, en un contenedor
 (`FROM python:3-slim` + el script + el store) o en una unidad de systemd.
+
+### Formato y coste medidos
+
+El `.snap` es un **ZIP con deflate** (método 8) y un `manifest.json` dentro: lo abre
+cualquier `unzip`/7-Zip. El artefacto **no se carga en memoria**: se lee solo el miembro
+pedido, así que un sitio de 5,1 MB ocupa lo mismo que una página de 529 KB.
+
+| modo | arranque | RSS | por petición |
+|---|---|---|---|
+| `view` página 529 KB | 85 ms | 22,9 MB | 4,1 ms |
+| `view` sitio 5,1 MB | 90 ms | 23,0 MB | 3,8 ms |
+| `serve` sitio 5,1 MB | 104 ms | 25,8 MB | 3,9 ms |
+| `open` (extrae y sale) | 0,22 s | 26,4 MB pico, después 0 | — |
+
+De esos ~23 MB, ~14 MB son el intérprete de Python y ~6 MB módulos de la stdlib; el
+artefacto aporta 0. Por debajo de eso habría que compilar el servidor a binario.
 
 ## Límites
 

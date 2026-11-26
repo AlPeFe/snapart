@@ -73,7 +73,9 @@ snapart create https://example.com/article          # one page  -> 1 self-contai
 snapart create https://docs.example.com --kind site --level 2   # recursive crawl
 snapart ls                                          # catalog
 snapart show <ref>                                  # full manifest
-snapart serve <ref> [--port 8790] [--bind 0.0.0.0]  # HTTP, no extraction
+snapart view <ref> [--open]                          # minimal server, ~85 ms, ~23 MB
+snapart serve <ref> [--port 8790] [--bind 0.0.0.0]   # full server for the LAN
+snapart open <ref>                                   # extract and launch browser, then exit
 snapart get <ref> ./out                             # extract
 snapart verify <ref>|all                            # recompute hashes and id
 snapart push <path|remote:path>                     # mirror the store
@@ -102,6 +104,14 @@ Default store: `$XDG_DATA_HOME/snapart/store`.
 ```json
 {"store": "/srv/artifacts", "chrome": "/usr/bin/chromium"}
 ```
+
+## Format and cost
+
+A `.snap` is a ZIP (deflate) with `manifest.json` inside — readable with `unzip -l`.
+Serving reads only the requested member: RSS does not grow with artifact size
+(529 KB page and 5.1 MB site both ≈23 MB; ~14 MB of that is the interpreter).
+`view` is the fast path; `serve` adds logging and multi-connection robustness;
+`open` extracts to a temp dir and exits, so nothing stays resident.
 
 ## Artifact layout
 
