@@ -42,9 +42,11 @@ if [ "$DO_SKILL" = 1 ]; then
     echo "    cp -r \"$SRC/skill\" <tu-harness>/skills/snapart"
   else
     for d in $SKILL_DIRS; do
-      mkdir -p "$d/snapart"
+      mkdir -p "$d/snapart/scripts"
       cp "$SRC/skill/SKILL.md" "$d/snapart/SKILL.md"
-      echo "✓ skill      $d/snapart/SKILL.md"
+      cp "$SRC/skill/scripts/snapart" "$d/snapart/scripts/snapart"
+      chmod 0755 "$d/snapart/scripts/snapart"
+      echo "✓ skill      $d/snapart/SKILL.md (+ scripts/snapart)"
     done
   fi
 fi

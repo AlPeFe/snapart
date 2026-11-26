@@ -1,0 +1,23 @@
+#!/bin/sh
+# snapart runner — ejecuta el CLI real, esté donde esté.
+#
+# Sirve para que el skill sea utilizable tal cual: si vive dentro del repo clonado
+# usa el CLI del repo; si sólo se copió la carpeta del skill, usa el que esté en PATH.
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+# -f y no sólo -x: un directorio llamado igual también es "ejecutable" y exec daría 126.
+# Ojo: NO incluir "$here/snapart", que es este mismo fichero -> bucle infinito.
+for cand in "$here/../../snapart" "$here/../snapart"; do
+    if [ -f "$cand" ] && [ -x "$cand" ]; then
+        exec "$cand" "$@"
+    fi
+done
+
+if command -v snapart >/dev/null 2>&1; then
+    exec snapart "$@"
+fi
+
+echo "snapart: no encuentro el CLI." >&2
+echo "  instálalo con ./install.sh (lo deja en ~/.local/bin) o ponlo en el PATH" >&2
+exit 127

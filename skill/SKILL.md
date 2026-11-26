@@ -7,6 +7,22 @@ license: MIT
 
 # snapart — web pages as portable artifacts
 
+## Files in this skill
+
+| path | what |
+|---|---|
+| `SKILL.md` | these instructions |
+| `scripts/snapart` | runner for the CLI. Works inside the cloned repo or, if the skill was copied alone, delegates to `snapart` on `PATH` |
+
+Run it as `scripts/snapart <command>`, or install once with `install.sh` and use
+`snapart <command>`. The CLI itself is a single stdlib Python 3 file — no packages,
+no virtualenv, no network access to run.
+
+```bash
+scripts/snapart doctor      # is this host able to capture?
+scripts/snapart selftest    # 8/8 without network
+```
+
 A snapshot is **one file** (`.snap`): a ZIP holding `manifest.json` plus the page
 payload. The file name is the SHA-256 of its **content**, so identical captures
 deduplicate automatically and replicas never conflict. Writing is atomic

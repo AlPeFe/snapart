@@ -147,12 +147,18 @@ snapart doctor && snapart selftest
 
 ```
 snapart/
-├── snapart          # el CLI completo (un fichero, stdlib)
-├── skill/SKILL.md   # skill portable (Agent Skills: Claude Code, Codex, Hermes, opencode…)
+├── snapart                  # el CLI completo (un fichero, stdlib, ejecutable)
+├── skill/
+│   ├── SKILL.md             # skill portable (Claude Code, Codex, Hermes, opencode…)
+│   └── scripts/snapart      # runner que la skill invoca: busca el CLI en el repo o en PATH
 ├── docs/
-│   ├── DESIGN.md    # decisiones y límites
-│   └── USAGE.md     # recetas de uso
-├── install.sh       # instalador sin dependencias
-├── LICENSE          # MIT
+│   ├── DESIGN.md            # decisiones y límites
+│   └── USAGE.md             # recetas de uso
+├── install.sh               # instalador sin dependencias
+├── LICENSE                  # MIT
 └── README.md
 ```
+
+La skill es autocontenida en lo que puede serlo: si el harness copia sólo `skill/`, su
+`scripts/snapart` delega en el `snapart` del PATH; si el repo está clonado, usa el CLI
+del propio repo. Nunca hay dos copias del código que puedan divergir.
