@@ -1,0 +1,1011 @@
+#!/usr/bin/env python3
+"""snapart — snapshots web como artefactos inmutables y servibles al instante.
+
+Diseño en tres ideas:
+
+1. ARTEFACTO = un ZIP con `manifest.json` dentro. ZIP da acceso aleatorio, así que
+   se puede servir/extrear SIN descomprimir el paquete entero ni extraerlo a disco.
+2. ID = sha256 del contenido lógico (manifest sin id + lista de ficheros con sus
+   hashes), NO de los bytes comprimidos. Mismo contenido -> mismo id -> dedupe.
+   El id es la dirección: `objects/ab/abcdef…snap`.
+3. ESCRITURA ATÓMICA: se escribe en `tmp/`, fsync, y `os.replace()` al destino
+   final. Nunca existe un artefacto a medias; el índice se reescribe igual.
+
+Uso rápido:
+    snapart create https://es.wikipedia.org/wiki/NewJeans
+    snapart create https://docs.x.com --kind site --level 1
+    snapart create --from-dir ./carpeta --url https://x.com --kind site
+    snapart ls
+    snapart serve 3f9c2a1b            # http://127.0.0.1:8790  (~150 ms)
+    snapart open 3f9c2a1b             # sirve y abre el navegador
+    snapart get 3f9c2a1b ./fuera      # extrae
+    snapart verify all
+    snapart push ~/mnt/nas/Backup/snapstore
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import fnmatch
+import hashlib
+import json
+import mimetypes
+import os
+import platform
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unicodedata
+import webbrowser
+import zipfile
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import urllib.request
+from urllib.parse import unquote, urlparse
+
+VERSION = "1.0.0"
+SCHEMA = "snapart/1"
+ID_ALGO = "content-v1"
+
+# ------------------------------------------------------------------ store + config
+def _xdg(sub: str, app: str) -> Path:
+    """Ruta de datos/config válida en Linux, macOS y Windows."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        key = "XDG_CONFIG_HOME" if sub == "config" else "XDG_DATA_HOME"
+        fallback = (Path.home() / ".config") if sub == "config" else (Path.home() / ".local" / "share")
+        base = os.environ.get(key) or fallback
+    return Path(base) / app
+
+
+CONFIG_PATH = Path(os.environ.get("SNAPART_CONFIG") or _xdg("config", "snapart") / "config.json")
+
+
+def load_config() -> dict:
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+CFG = load_config()
+
+STORE = Path(os.environ.get("SNAPSTORE") or CFG.get("store")
+             or _xdg("data", "snapart") / "store").expanduser()
+OBJECTS = STORE / "objects"
+TMP = STORE / "tmp"
+REFS = STORE / "refs"
+INDEX = STORE / "index.json"
+LOCK = STORE / ".lock"
+
+CHROME_NAMES = ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
+                "chrome", "brave-browser", "microsoft-edge", "msedge", "chrome.exe")
+SINGLE_FILE_NAMES = ("single-file", "single-file-cli")
+
+
+# ------------------------------------------------------------------ utilidades
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def die(msg: str, code: int = 1):
+    print(f"snapart: {msg}", file=sys.stderr)
+    raise SystemExit(code)
+
+
+def human(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if abs(n) < 1024 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
+def slug(text: str, maxlen: int = 60) -> str:
+    t = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode()
+    t = re.sub(r"[^A-Za-z0-9]+", "-", t).strip("-").lower()
+    return (t[:maxlen].rstrip("-")) or "snap"
+
+
+def url_key(url: str) -> str:
+    u = urlparse(url if "://" in url else "https://" + url)
+    host = (u.hostname or "desconocido").lower()
+    parts = [slug(p) for p in u.path.split("/") if p]
+    key = "-".join([slug(host)] + parts)[:90]
+    return key or slug(host)
+
+
+def sha256_bytes(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def sha256_file(p: Path, chunk: int = 1 << 20) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for block in iter(lambda: fh.read(chunk), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def ensure_store() -> None:
+    for d in (STORE, OBJECTS, TMP, REFS):
+        d.mkdir(parents=True, exist_ok=True)
+    if not INDEX.exists():
+        write_index([])
+
+
+class store_lock:
+    """Lock exclusivo para mutaciones del store (índice, gc, push)."""
+
+    def __enter__(self):
+        ensure_store()
+        self.fh = open(LOCK, "w")
+        fcntl.flock(self.fh, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        fcntl.flock(self.fh, fcntl.LOCK_UN)
+        self.fh.close()
+
+
+def read_index() -> list[dict]:
+    try:
+        with open(INDEX, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data.get("artifacts", []) if isinstance(data, dict) else data
+    except (OSError, ValueError):
+        return []
+
+
+def write_index(items: list[dict]) -> None:
+    STORE.mkdir(parents=True, exist_ok=True)
+    TMP.mkdir(parents=True, exist_ok=True)
+    tmp = TMP / f"index-{secrets.token_hex(6)}.json"
+    payload = {"schema": SCHEMA, "updated": now_iso(), "artifacts": items}
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=1)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, INDEX)
+
+
+def object_path(artifact_id: str) -> Path:
+    return OBJECTS / artifact_id[:2] / f"{artifact_id}.snap"
+
+
+# ------------------------------------------------------------------ manifest / id
+CONTENT_FIELDS = ("schema", "kind", "url", "entry", "files_count", "total_bytes")
+
+
+def content_id(manifest: dict) -> str:
+    """ID del CONTENIDO, no del evento: sólo schema/kind/url/entry y los ficheros.
+
+    Quedan fuera `created`, `source`, `tags`, `label` y las métricas de empaquetado,
+    así que dos capturas idénticas producen el mismo id (dedupe) y la fecha no
+    invalida un artefacto ya guardado.
+    """
+    m = {k: manifest[k] for k in CONTENT_FIELDS if k in manifest}
+    h = hashlib.sha256()
+    h.update(json.dumps(m, sort_keys=True, ensure_ascii=False).encode())
+    for f in sorted(manifest["files"], key=lambda x: x["path"]):
+        h.update(f"{f['path']}\0{f['sha256']}\n".encode())
+    return h.hexdigest()
+
+
+def build_files(root: Path, exclude: set[str] | None = None) -> list[dict]:
+    exclude = exclude or set()
+    files = []
+    for p in sorted(root.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(root).as_posix()
+        if rel in exclude or any(fnmatch.fnmatch(rel, pat) for pat in exclude):
+            continue
+        files.append({"path": rel, "bytes": p.stat().st_size, "sha256": sha256_file(p)})
+    return files
+
+
+def detect_entry(root: Path, url: str | None) -> str:
+    if url:
+        path = urlparse(url).path or "/"
+        if path.endswith("/"):
+            path += "index.html"
+        base, ext = os.path.splitext(path)
+        for cand in (path.lstrip("/"), (base + ".html").lstrip("/"),
+                     (path.rstrip("/") + "/index.html").lstrip("/")):
+            if (root / cand).is_file():
+                return cand
+    for cand in ("index.html", "index.htm"):
+        if (root / cand).is_file():
+            return cand
+    hits = sorted(root.rglob("*.html"))
+    return hits[0].relative_to(root).as_posix() if hits else ""
+
+
+# ------------------------------------------------------------------ captura
+def _first_exe(cands) -> Path | None:
+    for c in cands:
+        if c and Path(c).exists() and os.access(str(c), os.X_OK):
+            return Path(c)
+    return None
+
+
+def chrome_candidates() -> list[Path]:
+    out: list[Path] = []
+    env = os.environ.get("SNAPART_CHROME") or os.environ.get("CHROME_PATH") or CFG.get("chrome")
+    if env:
+        out.append(Path(env).expanduser())
+    for name in CHROME_NAMES:
+        w = shutil.which(name)
+        if w:
+            out.append(Path(w))
+    home = Path.home()
+    if sys.platform == "darwin":
+        out += [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+                Path("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+                Path("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+                Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")]
+    elif os.name == "nt":
+        for base in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"),
+                     os.environ.get("LOCALAPPDATA")):
+            if base:
+                out += [Path(base) / "Google/Chrome/Application/chrome.exe",
+                        Path(base) / "Chromium/Application/chrome.exe",
+                        Path(base) / "Microsoft/Edge/Application/msedge.exe"]
+    else:
+        out += [Path("/usr/bin/chromium"), Path("/usr/bin/chromium-browser"),
+                Path("/usr/bin/google-chrome"), Path("/usr/bin/google-chrome-stable"),
+                Path("/snap/bin/chromium"), Path("/usr/bin/brave-browser")]
+    # navegadores descargados por playwright/puppeteer (habitual en CI y contenedores)
+    out += sorted(home.glob(".cache/ms-playwright/chromium-*/chrome-linux*/chrome"))
+    out += sorted(home.glob(".cache/ms-playwright/chromium-*/chrome-mac*/Chromium.app/Contents/MacOS/Chromium"))
+    out += sorted(home.glob(".cache/puppeteer/chrome/*/chrome-linux*/chrome"))
+    return out
+
+
+def find_chrome() -> Path | None:
+    return _first_exe(chrome_candidates())
+
+
+def find_single_file() -> list[str] | None:
+    """Comando para lanzar single-file: binario, script o `npx single-file-cli`."""
+    env = os.environ.get("SNAPART_SINGLE_FILE") or CFG.get("single_file")
+    if env:
+        return [str(Path(env).expanduser())]
+    for name in SINGLE_FILE_NAMES:
+        w = shutil.which(name)
+        if w:
+            return [w]
+    for cand in (Path("/usr/local/bin/single-file"), Path.home() / ".local/bin/single-file"):
+        if cand.exists():
+            return [str(cand)]
+    npx = shutil.which("npx")
+    if npx:
+        return [npx, "--yes", "single-file-cli"]
+    return None
+
+
+def capture_page(url: str, workdir: Path) -> dict:
+    sf = find_single_file()
+    chrome = find_chrome()
+    if not sf:
+        die("no encuentro single-file-cli: instala con 'npm i -g single-file-cli' "
+            "o define SNAPART_SINGLE_FILE / config.json")
+    if not chrome:
+        die("no encuentro un Chromium/Chrome: define SNAPART_CHROME o instala uno")
+    cmd = [*sf, url,
+           f"--browser-executable-path={chrome}",
+           "--browser-arg=--no-sandbox", "--browser-arg=--disable-dev-shm-usage",
+           "--browser-wait-until=networkIdle", "--browser-wait-until-delay=1200",
+           f"--output-directory={workdir}",
+           "--filename-template={page-title}__{datetime-iso}.html",
+           "--manifest"]
+    t0 = time.time()
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=env)
+    if proc.returncode != 0:
+        die(f"single-file falló: {(proc.stderr or proc.stdout).strip()[-400:]}")
+    htmls = [p for p in workdir.glob("*.html")]
+    if not htmls:
+        die("single-file no generó HTML")
+    src = max(htmls, key=lambda p: p.stat().st_mtime)
+    final = workdir / "index.html"
+    src.replace(final)
+    return {"capture_seconds": round(time.time() - t0, 1), "engine": "single-file",
+            "engine_version": proc.stdout.strip().splitlines()[0] if proc.stdout.strip() else ""}
+
+
+def capture_site(url: str, workdir: Path, level: int = 2) -> dict:
+    u = urlparse(url)
+    t0 = time.time()
+    cmd = ["wget", "-r", "-N", "--page-requisites", "--adjust-extension",
+           "--convert-links", "--no-parent", "--no-host-directories",
+           f"--level={level}", f"--domains={u.hostname}",
+           "--tries=2", "--timeout=25", "--wait=0.2", "--random-wait",
+           "-e", "robots=off", "--user-agent=Mozilla/5.0 (snapart)",
+           f"--directory-prefix={workdir}", url]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+    if not any(workdir.rglob("*.htm*")):
+        die(f"wget no descargó HTML (rc={proc.returncode})")
+    return {"capture_seconds": round(time.time() - t0, 1), "engine": "wget",
+            "engine_version": subprocess.run(["wget", "--version"], capture_output=True,
+                                             text=True).stdout.splitlines()[0]}
+
+
+# ------------------------------------------------------------------ empaquetado
+def pack(manifest: dict, workdir: Path, dest: Path) -> None:
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
+        for f in manifest["files"]:
+            zf.write(workdir / f["path"], arcname=f["path"])
+
+
+def create(url: str | None, kind: str = "page", level: int = 2, from_dir: str | None = None,
+           tags: list[str] | None = None, label: str = "", quiet: bool = False) -> dict:
+    ensure_store()
+    workdir = Path(tempfile.mkdtemp(prefix="snapart-"))
+    try:
+        info: dict = {}
+        if from_dir:
+            src = Path(from_dir).expanduser().resolve()
+            if not src.is_dir():
+                die(f"no es un directorio: {src}")
+            for p in src.rglob("*"):
+                rel = p.relative_to(src)
+                if p.is_file() and not (workdir / rel).exists():
+                    (workdir / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(p, workdir / rel)
+            info = {"capture_seconds": 0, "engine": "import"}
+            url = url or f"file://{src}"
+        elif kind == "site":
+            if not url:
+                die("falta la URL")
+            info = capture_site(url, workdir, level)
+        else:
+            if not url:
+                die("falta la URL")
+            info = capture_page(url, workdir)
+
+        files = build_files(workdir, exclude={"manifest.json"})
+        if not files:
+            die("el payload está vacío")
+        entry = detect_entry(workdir, url)
+        total = sum(f["bytes"] for f in files)
+        manifest = {
+            "schema": SCHEMA,
+            "id_algo": ID_ALGO,
+            "kind": kind,
+            "url": url,
+            "label": label,
+            "entry": entry,
+            "created": now_iso(),
+            "tool": {"name": "snapart", "version": VERSION, "python": platform.python_version()},
+            "source": info,
+            "files": files,
+            "files_count": len(files),
+            "total_bytes": total,
+            "tags": tags or [],
+        }
+        artifact_id = content_id(manifest)
+        manifest["id"] = artifact_id
+        # un único empaquetado; el hash del .snap se calcula del fichero final
+        final_tmp = TMP / f"{artifact_id}.{secrets.token_hex(4)}.part"
+        pack(manifest, workdir, final_tmp)
+        with open(final_tmp, "rb+") as fh:
+            os.fsync(fh.fileno())
+        packed = final_tmp.stat().st_size
+        pack_sha = sha256_file(final_tmp)
+
+        with store_lock():
+            dest = object_path(artifact_id)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            existed = dest.exists()
+            if existed:
+                final_tmp.unlink(missing_ok=True)
+            else:
+                os.replace(final_tmp, dest)      # <- atómico
+            items = read_index()
+            items = [i for i in items if i["id"] != artifact_id]
+            entry = {k: manifest[k] for k in
+                     ("id", "kind", "url", "label", "entry", "created", "files_count",
+                      "total_bytes", "tags")}
+            entry["packed_bytes"] = packed
+            entry["pack_sha256"] = pack_sha
+            items.append(entry)
+            items.sort(key=lambda i: i["created"], reverse=True)
+            write_index(items)
+            ref = REFS / url_key(url or "local")
+            ref.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            (ref / f"{stamp}.id").write_text(artifact_id + "\n")
+            (ref / "latest.id").write_text(artifact_id + "\n")
+        if not quiet:
+            dedupe = "  [ya existía: mismo contenido]" if existed else ""
+            print(f"✓ {artifact_id[:12]}  {kind:4s}  {human(packed):>8s} "
+                  f"(sin comprimir {human(total)})  {manifest['files_count']} ficheros{dedupe}")
+            print(f"  {url or 'local'}  ->  {dest}")
+        return manifest
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+# ------------------------------------------------------------------ resolución de referencias
+def resolve(ref: str) -> tuple[Path, dict]:
+    """Acepta un .snap suelto, id completo, prefijo de id, o URL."""
+    cand = ref.strip()
+    p = Path(cand).expanduser()
+    if p.is_file() and p.suffix == ".snap":
+        # un artefacto suelto se describe a sí mismo: no hace falta store
+        return p, read_manifest(p)
+    ensure_store()
+    if "://" in cand or "." in cand and " " not in cand and "/" in cand:
+        key = url_key(cand)
+        latest = REFS / key / "latest.id"
+        if latest.exists():
+            return resolve(latest.read_text().strip())
+    clean = re.sub(r"[^0-9a-f]", "", cand.lower())
+    if len(clean) >= 4:
+        hits = [p for p in OBJECTS.rglob("*.snap") if p.stem.startswith(clean)]
+        if len(hits) == 1:
+            return hits[0], read_manifest(hits[0])
+        if len(hits) > 1:
+            die(f"id ambiguo ({len(hits)} coincidencias): " + ", ".join(h.stem[:12] for h in hits[:6]))
+    die(f"no encuentro el artefacto: {ref}")
+
+
+def read_manifest(path: Path) -> dict:
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return json.loads(zf.read("manifest.json"))
+    except (OSError, KeyError, ValueError) as e:
+        die(f"artefacto corrupto {path.name}: {e}")
+
+
+# ------------------------------------------------------------------ servidor
+class ZipCache:
+    def __init__(self):
+        self.path = None
+        self.mtime = 0
+        self.zf = None
+        self.manifest = None
+        self.names = {}
+        self.lock = threading.Lock()
+
+    def get(self, path: Path):
+        with self.lock:
+            mt = path.stat().st_mtime
+            if self.path != path or self.mtime != mt:
+                if self.zf:
+                    self.zf.close()
+                self.zf = zipfile.ZipFile(path)
+                self.manifest = json.loads(self.zf.read("manifest.json"))
+                self.names = {i.filename: i for i in self.zf.infolist()}
+                self.path, self.mtime = path, mt
+            return self
+
+
+CACHE = ZipCache()
+
+
+def make_handler(artifact: Path, base_path: str, quiet: bool = False):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = f"snapart/{VERSION}"
+
+        def log_message(self, fmt, *args):
+            if not quiet:
+                sys.stderr.write(f"{self.address_string()} {fmt % args}\n")
+
+        def guess(self, rel: str) -> str:
+            c = CACHE.get(artifact)
+            if rel in c.names:
+                return rel
+            if (rel + "/index.html") in c.names:
+                return rel + "/index.html"
+            base, ext = os.path.splitext(rel)
+            if ext == "" and (rel + ".html") in c.names:
+                return rel + ".html"
+            if base and (base + ".html") in c.names:
+                return base + ".html"
+            # sólo la raíz cae a la entry (un /loquesea inexistente debe dar 404)
+            if rel == "" and c.manifest.get("entry"):
+                return c.manifest["entry"]
+            return ""
+
+        def send_meta(self, code: int = 200):
+            c = CACHE.get(artifact)
+            body = json.dumps(c.manifest, ensure_ascii=False, indent=1).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            c = CACHE.get(artifact)
+            path = unquote(urlparse(self.path).path)
+            if base_path and path.startswith(base_path):
+                path = path[len(base_path):]
+            path = path.strip("/")
+            if path in ("__snapart", "__snapart/manifest.json", "manifest.json"):
+                return self.send_meta()
+            rel = self.guess(path)
+            if not rel:
+                return self.index_page(code=200 if path == "" else 404)
+            try:
+                data = c.zf.read(rel)
+            except KeyError:
+                return self.send_error(404, "no está en el artefacto")
+            ctype = mimetypes.guess_type(rel)[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+                ctype += "; charset=utf-8"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_HEAD(self):
+            c = CACHE.get(artifact)
+            rel = self.guess(unquote(urlparse(self.path).path).strip("/"))
+            if not rel:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", mimetypes.guess_type(rel)[0] or "application/octet-stream")
+            self.send_header("Content-Length", str(c.names[rel].file_size))
+            self.end_headers()
+
+        def index_page(self, code: int = 200):
+            c = CACHE.get(artifact)
+            m = c.manifest
+            rows = "\n".join(
+                f'<li><a href="/{f["path"]}">{f["path"]}</a> <span>{human(f["bytes"])}</span></li>'
+                for f in sorted(m["files"], key=lambda x: x["path"])[:4000])
+            html = f"""<!doctype html><meta charset=utf-8><title>snapart {m['id'][:12]}</title>
+<style>body{{background:#0e0f13;color:#e8eaf0;font:14px ui-sans-serif,system-ui;margin:0;padding:28px}}
+a{{color:#8b98ff;text-decoration:none}}a:hover{{text-decoration:underline}}
+h1{{font-size:18px;margin:0 0 4px}}code{{color:#9aa3b5}}li{{margin:2px 0;list-style:none}}
+li span{{color:#6b7488;font-size:12px;margin-left:8px}}.meta{{color:#9aa3b5;margin-bottom:16px;font-family:ui-monospace}}</style>
+<h1>{m.get('url','local')}</h1>
+<div class="meta">{m['kind']} · {m['files_count']} ficheros · {human(m['total_bytes'])} · {m['created']} · id <code>{m['id'][:16]}</code></div>
+<ul>{rows}</ul>"""
+            body = html.encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    return Handler
+
+
+def cmd_serve(args) -> None:
+    path, manifest = resolve(args.ref)
+    port = args.port
+    handler = make_handler(path, "")
+    httpd = ThreadingHTTPServer((args.bind, port), handler)
+    url = f"http://{'127.0.0.1' if args.bind in ('0.0.0.0', '') else args.bind}:{port}"
+    entry = manifest.get("entry") or ""
+    target = f"{url}/{entry}" if entry and entry != "index.html" else url + "/"
+    print(f"snapart sirviendo {manifest['id'][:12]} ({manifest['kind']}, "
+          f"{manifest['files_count']} ficheros) en {url}", flush=True)
+    print(f"  abre: {target}", flush=True)
+    if args.open:
+        threading.Timer(0.4, lambda: webbrowser.open(target)).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nparado", flush=True)
+
+
+# ------------------------------------------------------------------ comandos
+def cmd_create(args) -> None:
+    create(args.url, args.kind, args.level, args.from_dir, args.tag, args.label)
+
+
+def cmd_ls(args) -> None:
+    items = read_index()
+    if args.url:
+        items = [i for i in items if i["url"] == args.url]
+    if not items:
+        print("store vacío")
+        return
+    if args.json:
+        print(json.dumps(items, ensure_ascii=False, indent=1))
+        return
+    total = sum(i.get("packed_bytes") or 0 for i in items)
+    print(f"{'ID':<12} {'TIPO':<5} {'COMPR':>9} {'TOTAL':>9} {'FICH':>5}  CUÁNDO             URL")
+    for i in items[: args.limit]:
+        print(f"{i['id'][:12]:<12} {i.get('kind','-'):<5} {human(i.get('packed_bytes') or 0):>9} "
+              f"{human(i.get('total_bytes') or 0):>9} {i.get('files_count') or 0:>5}  "
+              f"{i['created'][:16].replace('T',' ')}  {i['url']}")
+    print(f"\n{len(items)} artefactos · {human(total)} en {STORE}")
+
+
+def cmd_show(args) -> None:
+    path, m = resolve(args.ref)
+    print(json.dumps(m, ensure_ascii=False, indent=1))
+    print(f"\nfichero: {path} ({human(path.stat().st_size)})")
+
+
+def cmd_get(args) -> None:
+    path, m = resolve(args.ref)
+    dest = Path(args.dest).expanduser()
+    dest.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    with zipfile.ZipFile(path) as zf:
+        for info in zf.infolist():
+            if info.filename == "manifest.json":
+                continue
+            out = dest / info.filename
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info) as src, open(out, "wb") as fh:
+                shutil.copyfileobj(src, fh)
+    print(f"✓ {m['files_count']} ficheros -> {dest}  ({time.time()-t0:.2f}s)")
+
+
+def verify_one(path: Path) -> tuple[bool, list[str]]:
+    problems = []
+    try:
+        with zipfile.ZipFile(path) as zf:
+            m = json.loads(zf.read("manifest.json"))
+            for f in m["files"]:
+                try:
+                    data = zf.read(f["path"])
+                except KeyError:
+                    problems.append(f"falta {f['path']}")
+                    continue
+                if len(data) != f["bytes"]:
+                    problems.append(f"tamaño distinto {f['path']}")
+                if sha256_bytes(data) != f["sha256"]:
+                    problems.append(f"hash distinto {f['path']}")
+            if m.get("id_algo") != ID_ALGO:
+                problems.append(f"id_algo distinto ({m.get('id_algo')})")
+            elif content_id(m) != m["id"]:
+                problems.append("id no corresponde al contenido")
+    except (OSError, KeyError, ValueError) as e:
+        problems.append(f"ilegible: {e}")
+    return (not problems), problems
+
+
+def cmd_verify(args) -> None:
+    if args.ref == "all":
+        targets = sorted(OBJECTS.rglob("*.snap"))
+    else:
+        targets = [resolve(args.ref)[0]]
+    bad = 0
+    for p in targets:
+        ok, problems = verify_one(p)
+        if ok:
+            print(f"✓ {p.stem[:12]}  {human(p.stat().st_size)}")
+        else:
+            bad += 1
+            print(f"✗ {p.stem[:12]}  " + "; ".join(problems[:4]))
+    print(f"\n{len(targets)-bad}/{len(targets)} correctos")
+    raise SystemExit(1 if bad else 0)
+
+
+def is_remote(dest: str) -> bool:
+    """nas:Backup/snapstore, r2:bucket/… -> destino rclone."""
+    return bool(re.match(r"^[A-Za-z0-9_.-]+:", dest)) and not dest.startswith(("/", "~", "."))
+
+
+def cmd_push(args) -> None:
+    if is_remote(args.dest):
+        if not shutil.which("rclone"):
+            die("destino remoto pero rclone no está instalado")
+        t0 = time.time()
+        cmd = ["rclone", "copy", str(STORE), args.dest, "--transfers", "4",
+               "--exclude", ".lock", "--exclude", "tmp/**", "--stats-one-line"]
+        rc = subprocess.run(cmd, capture_output=True, text=True)
+        if rc.returncode != 0:
+            die(f"rclone falló: {(rc.stderr or rc.stdout).strip()[-300:]}")
+        out = subprocess.run(["rclone", "size", args.dest], capture_output=True, text=True).stdout
+        total = [ln for ln in out.splitlines() if "Total size" in ln]
+        print(f"✓ push -> {args.dest} ({total[-1] if total else 'ok'}) en {time.time()-t0:.1f}s")
+        return
+    dest = Path(args.dest).expanduser()
+    (dest / "objects").mkdir(parents=True, exist_ok=True)
+    (dest / "refs").mkdir(parents=True, exist_ok=True)
+    sent = skipped = 0
+    for p in sorted(OBJECTS.rglob("*.snap")):
+        out = dest / "objects" / p.parent.name / p.name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if out.exists() and out.stat().st_size == p.stat().st_size and sha256_file(out) == sha256_file(p):
+            skipped += 1
+            continue
+        tmp = out.with_suffix(".part")
+        shutil.copyfile(p, tmp)
+        os.replace(tmp, out)          # atómico también en el espejo
+        sent += 1
+    if REFS.exists():
+        subprocess.run(["cp", "-r", str(REFS) + "/.", str(dest / "refs")], check=False)
+    if INDEX.exists():
+        shutil.copy2(INDEX, dest / "index.json")
+    print(f"✓ push -> {dest}: {sent} nuevos, {skipped} ya estaban")
+
+
+def cmd_pull(args) -> None:
+    if is_remote(args.src):
+        if not shutil.which("rclone"):
+            die("origen remoto pero rclone no está instalado")
+        ensure_store()
+        rc = subprocess.run(["rclone", "copy", args.src, str(STORE), "--transfers", "4",
+                             "--exclude", ".lock", "--exclude", "tmp/**"], capture_output=True, text=True)
+        if rc.returncode != 0:
+            die(f"rclone falló: {(rc.stderr or rc.stdout).strip()[-300:]}")
+        cmd_reindex(argparse.Namespace(quiet=True))
+        print(f"✓ pull <- {args.src} (índice reconstruido: {len(read_index())} artefactos)")
+        return
+    src = Path(args.src).expanduser()
+    if not (src / "objects").is_dir():
+        die(f"{src} no parece un store snapart (falta objects/)")
+    got = 0
+    for p in sorted((src / "objects").rglob("*.snap")):
+        out = OBJECTS / p.parent.name / p.name
+        if out.exists():
+            continue
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_suffix(".part")
+        shutil.copyfile(p, tmp)
+        os.replace(tmp, out)
+        got += 1
+    cmd_reindex(argparse.Namespace(quiet=True))
+    print(f"✓ pull <- {src}: {got} artefactos nuevos")
+
+
+def cmd_reindex(args) -> None:
+    items = []
+    for p in sorted(OBJECTS.rglob("*.snap")):
+        try:
+            m = read_manifest(p)
+        except SystemExit:
+            continue
+        item = {k: m.get(k) for k in
+                ("id", "kind", "url", "label", "entry", "created", "files_count",
+                 "total_bytes", "tags")}
+        item["packed_bytes"] = p.stat().st_size      # el tamaño real del .snap
+        item["pack_sha256"] = None                   # se calcula en verify
+        items.append(item)
+    items.sort(key=lambda i: i.get("created") or "", reverse=True)
+    write_index(items)
+    if not getattr(args, "quiet", False):
+        print(f"✓ índice reconstruido: {len(items)} artefactos")
+
+
+def cmd_gc(args) -> None:
+    with store_lock():
+        items = read_index()
+        if not items:
+            print("nada que recolectar")
+            return
+        alive = {i["id"] for i in items}
+        pruned = 0
+        if args.keep:
+            by_url: dict[str, list[dict]] = {}
+            for i in items:
+                by_url.setdefault(i["url"], []).append(i)
+            drop = set()
+            for url, group in by_url.items():
+                group.sort(key=lambda i: i["created"], reverse=True)
+                for old in group[args.keep:]:
+                    drop.add(old["id"])
+            if drop:
+                alive -= drop
+                pruned = len(drop)
+        removed = 0
+        for p in list(OBJECTS.rglob("*.snap")):
+            if p.stem in alive:
+                continue
+            if args.dry_run:
+                print(f"  quitaría {p.stem[:12]}")
+            else:
+                p.unlink()
+            removed += 1
+        for d in sorted({p.parent for p in OBJECTS.rglob("*") if p.is_dir()}, reverse=True):
+            try:
+                d.rmdir()
+            except OSError:
+                pass
+        if not args.dry_run:
+            write_index([i for i in items if i["id"] in alive])
+        print(f"{'quitaría' if args.dry_run else 'borrados'}: {removed} objetos sin referencia"
+              + (f", {pruned} por retención keep={args.keep}" if pruned else ""))
+
+
+def cmd_rm(args) -> None:
+    path, m = resolve(args.ref)
+    with store_lock():
+        path.unlink()
+        write_index([i for i in read_index() if i["id"] != m["id"]])
+    print(f"✓ borrado {m['id'][:12]}")
+
+
+def cmd_doctor(args) -> None:
+    """Qué puede hacer este host: útil para saber si sirve antes de nada."""
+    rows = [("python", f"{platform.python_version()} ({sys.platform})", True)]
+    try:
+        ensure_store()
+        probe = TMP / ".doctor"
+        probe.write_text("x")
+        probe.unlink()
+        rows.append(("store", str(STORE), True))
+    except OSError as e:
+        rows.append(("store", f"{STORE} — {e}", False))
+    chrome = find_chrome()
+    sf = find_single_file()
+    wget = shutil.which("wget")
+    node = shutil.which("node")
+    rows += [
+        ("chrome", str(chrome) if chrome else "no encontrado", bool(chrome)),
+        ("single-file", " ".join(sf) if sf else "no encontrado", bool(sf)),
+        ("node", node or "no encontrado (sólo necesario para single-file)", bool(node)),
+        ("wget", wget or "no encontrado", bool(wget)),
+        ("rclone", shutil.which("rclone") or "opcional (sólo para destinos remotos)", True),
+    ]
+    for name, value, ok in rows:
+        print(f"  {('✓' if ok else '✗')} {name:12s} {value}")
+    print()
+    print(f"  modo page (1 fichero):  {'disponible' if (chrome and sf) else 'NO disponible'}")
+    print(f"  modo site (crawl):      {'disponible' if wget else 'NO disponible'}")
+    print(f"  config:                 {CONFIG_PATH}{'' if CONFIG_PATH.exists() else ' (no existe)'}")
+    print(f"  store:                  {STORE}")
+
+
+def cmd_selftest(args) -> None:
+    """Prueba de extremo a extremo SIN red: empaquetar, verificar, servir, recolectar."""
+    import tempfile
+    checks: list[tuple[str, bool, str]] = []
+
+    def check(name: str, cond: bool, detail: str = "") -> None:
+        checks.append((name, bool(cond), detail))
+
+    work = Path(tempfile.mkdtemp(prefix="snapart-selftest-"))
+    (work / "sub").mkdir()
+    (work / "index.html").write_text(
+        "<!doctype html><meta charset=utf-8><title>selftest</title>"
+        "<h1>hola snapart</h1><a href=\"sub/a.html\">sub</a>", encoding="utf-8")
+    (work / "sub" / "a.html").write_text("<title>a</title><p>anidada</p>", encoding="utf-8")
+
+    manifest = None
+    try:
+        manifest = create("https://selftest.invalid/", "site", from_dir=str(work), quiet=True)
+        check("empaquetar", bool(manifest), manifest["id"][:12] if manifest else "")
+        obj = object_path(manifest["id"])
+        check("fichero en el store", obj.exists(), str(obj))
+        ok, problems = verify_one(obj)
+        check("verify (hashes + id)", ok, "; ".join(problems[:2]))
+        check("id estable", content_id(read_manifest(obj)) == manifest["id"])
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(obj, "", quiet=True))
+        port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            root = urllib.request.urlopen(base + "/", timeout=10).read()
+            check("servir raíz", b"hola snapart" in root, f"{len(root)} bytes")
+            sub = urllib.request.urlopen(base + "/sub/a.html", timeout=10).read()
+            check("servir anidada", b"anidada" in sub)
+            try:
+                urllib.request.urlopen(base + "/no-existe", timeout=10)
+                check("404 en ruta inexistente", False, "devolvió 200")
+            except urllib.error.HTTPError as e:
+                check("404 en ruta inexistente", e.code == 404, str(e.code))
+            meta = json.loads(urllib.request.urlopen(base + "/__snapart", timeout=10).read())
+            check("metadatos", meta["id"] == manifest["id"])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+    except SystemExit as e:
+        check("ejecución", False, f"abortó ({e.code})")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        if manifest:
+            with store_lock():
+                object_path(manifest["id"]).unlink(missing_ok=True)
+                write_index([i for i in read_index() if i["id"] != manifest["id"]])
+                for latest in REFS.glob("*/latest.id"):
+                    if latest.read_text().strip() == manifest["id"]:
+                        latest.parent.joinpath("latest.id").unlink(missing_ok=True)
+
+    for name, ok, detail in checks:
+        print(f"  {'✓' if ok else '✗'} {name:26s} {detail}")
+    bad = [c for c in checks if not c[1]]
+    print(f"\n{len(checks)-len(bad)}/{len(checks)} correctos")
+    raise SystemExit(1 if bad else 0)
+
+
+def cmd_sizes(args) -> None:
+    items = read_index()
+    raw = sum(i.get("total_bytes") or 0 for i in items)
+    packed = sum(i.get("packed_bytes") or 0 for i in items)
+    disk = sum(p.stat().st_size for p in OBJECTS.rglob("*.snap"))
+    print(f"artefactos: {len(items)}")
+    print(f"contenido:  {human(raw)}")
+    print(f"comprimido: {human(packed)}  ({100*packed/max(1,raw):.0f}% del contenido)")
+    print(f"en disco:   {human(disk)}  en {STORE}")
+
+
+# ------------------------------------------------------------------ CLI
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="snapart", description="Snapshots web como artefactos atómicos.")
+    ap.add_argument("--version", action="version", version=f"snapart {VERSION}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    c = sub.add_parser("create", help="captura y empaqueta")
+    c.add_argument("url", nargs="?")
+    c.add_argument("--kind", choices=("page", "site"), default="page")
+    c.add_argument("--level", type=int, default=2)
+    c.add_argument("--from-dir", help="empaquetar un directorio ya existente")
+    c.add_argument("--tag", action="append", default=[])
+    c.add_argument("--label", default="")
+    c.set_defaults(func=cmd_create)
+
+    l = sub.add_parser("ls", help="lista artefactos")
+    l.add_argument("--url", help="filtrar por URL")
+    l.add_argument("--limit", type=int, default=40)
+    l.add_argument("--json", action="store_true")
+    l.set_defaults(func=cmd_ls)
+
+    for name, fn, help_ in (("show", cmd_show, "manifest completo"),
+                            ("verify", cmd_verify, "verificar hashes e id"),
+                            ("rm", cmd_rm, "borrar artefacto")):
+        s = sub.add_parser(name, help=help_)
+        s.add_argument("ref")
+        s.set_defaults(func=fn)
+
+    sv = sub.add_parser("serve", help="servir el artefacto por HTTP sin extraer")
+    sv.add_argument("ref")
+    sv.add_argument("--port", type=int, default=8790)
+    sv.add_argument("--bind", default="127.0.0.1")
+    sv.add_argument("--open", action="store_true")
+    sv.set_defaults(func=cmd_serve)
+
+    o = sub.add_parser("open", help="servir y abrir en el navegador")
+    o.add_argument("ref")
+    o.add_argument("--port", type=int, default=8790)
+    o.set_defaults(func=lambda a: cmd_serve(argparse.Namespace(ref=a.ref, port=a.port,
+                                                               bind="127.0.0.1", open=True)))
+    g = sub.add_parser("get", help="extraer a un directorio")
+    g.add_argument("ref")
+    g.add_argument("dest")
+    g.set_defaults(func=cmd_get)
+
+    p = sub.add_parser("push", help="espejar el store a otra ruta (NAS, disco externo)")
+    p.add_argument("dest")
+    p.set_defaults(func=cmd_push)
+    pl = sub.add_parser("pull", help="traer artefactos de otro store")
+    pl.add_argument("src")
+    pl.set_defaults(func=cmd_pull)
+
+    r = sub.add_parser("reindex", help="reconstruir index.json escaneando objetos")
+    r.set_defaults(func=cmd_reindex)
+
+    gc = sub.add_parser("gc", help="borrar objetos sin referencia")
+    gc.add_argument("--keep", type=int, help="conservar solo N versiones por URL")
+    gc.add_argument("--dry-run", action="store_true")
+    gc.set_defaults(func=cmd_gc)
+
+    sub.add_parser("doctor", help="comprobar qué puede hacer este host").set_defaults(func=cmd_doctor)
+    sub.add_parser("selftest", help="prueba completa sin red").set_defaults(func=cmd_selftest)
+
+    sz = sub.add_parser("sizes", help="cuánto ocupa")
+    sz.set_defaults(func=cmd_sizes)
+
+    args = ap.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

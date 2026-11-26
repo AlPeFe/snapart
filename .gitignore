@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*.snap
+*.part
+.store/
+snapstore/
+config.local.json
+.DS_Store

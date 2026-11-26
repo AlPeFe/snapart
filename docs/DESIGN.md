@@ -1,0 +1,116 @@
+# Diseño
+
+Documento corto de las decisiones que sostienen el artefacto. Si vas a tocar el código,
+esto es lo que no conviene romper.
+
+## 1. El artefacto es un ZIP, no un tar
+
+| opción | acceso aleatorio | compresión | inspeccionable |
+|---|---|---|---|
+| `tar.gz` / `.tar.zst` | ✗ (secuencial) | mejor (~15% más) | con `tar -t` |
+| **ZIP** | **✓ (directorio central)** | deflate | con `unzip -l` |
+| directorio suelto | ✓ | ninguna | trivial |
+
+El requisito era *levantar rápido*. Con tar habría que descomprimir 17 MB antes de servir
+la primera página; con ZIP se lee únicamente el miembro pedido. El 15% de ratio que se
+pierde se compensa con la latencia y con que el formato lo entiende cualquier sistema sin
+dependencias.
+
+El manifest (`manifest.json`) viaja **dentro** del archivo: un `.snap` suelto se puede
+listar, verificar y servir en otra máquina sin store y sin índice.
+
+## 2. El id es el hash del contenido
+
+```
+id = sha256( json({schema, kind, url, entry, files_count, total_bytes})
+             + para cada fichero ordenado: "ruta\0sha256\n" )
+```
+
+Lo que entra y lo que no:
+
+| entra | no entra | por qué |
+|---|---|---|
+| schema, kind, url, entry | `created`, `source`, `tags`, `label` | el id describe **qué** es, no **cuándo** se capturó |
+| files_count, total_bytes | `packed_bytes`, `pack_sha256` | métricas del empaquetado, no del contenido |
+| (ruta, sha256) de cada fichero | | es el contenido propiamente dicho |
+
+Consecuencias:
+
+- **dedupe**: volver a empaquetar lo mismo no crea un objeto nuevo.
+- **réplica sin merges**: el nombre del fichero es su hash; copiar es idempotente y dos
+  réplicas nunca divergen en el contenido de un id.
+- **verificación barata**: `verify` recalcula el id y los hashes; si algo cambió, se ve.
+
+Contrapartida asumida: si el origen cambia (por ejemplo, un HTML con un timestamp
+interno), el id cambia aunque "visualmente" sea la misma página. Es correcto: el
+contenido es distinto.
+
+`ID_ALGO` (`content-v1`) está en el manifest para poder cambiar el algoritmo en el futuro
+sin que `verify` confunda "formato antiguo" con "corrupto".
+
+## 3. Escritura atómica
+
+```
+tmp/<id>.<rand>.part   →   write   →   flush   →   fsync   →   os.replace()   →   objects/ab/<id>.snap
+```
+
+- `tmp/` vive **dentro** del store: `os.replace` solo es atómico en el mismo filesystem.
+- `os.replace` sustituye el nombre de forma atómica: un lector ve el artefacto completo o
+  no lo ve. Un `kill -9` a mitad deja un `.part` huérfano, nunca un objeto con nombre
+  válido y contenido parcial.
+- El índice se reescribe con el mismo patrón (tmp + replace) bajo `flock`.
+- El índice es **derivado**: `reindex` lo reconstruye escaneando `objects/`. Perderlo no
+  pierde artefactos.
+
+Como el id es el nombre, un objeto existente no se sobrescribe nunca: si el id ya está,
+el contenido es el mismo por definición.
+
+## 4. Referencias
+
+```
+refs/<url-slug>/latest.id      # el id más reciente de esa URL
+refs/<url-slug>/<timestamp>.id # histórico
+```
+
+Son una comodidad, no la fuente de verdad. `resolve()` acepta además id, prefijo de id y
+ruta directa a un `.snap`, y en ese último caso **no toca el store**.
+
+## 5. Servidor
+
+Un `ThreadingHTTPServer` con el ZIP abierto en memoria (directorio central) y un lock. El
+`ZipFile` se reabre solo si cambia el `mtime` del fichero, así que servir es:
+
+```
+resolver ruta → leer miembro del zip → devolver bytes con su Content-Type
+```
+
+Reglas de resolución:
+
+1. ruta exacta;
+2. `<ruta>/index.html`;
+3. `<ruta>` sin extensión → `<ruta>.html` (lo que produce `wget --adjust-extension`);
+4. solo la **raíz** cae a `manifest.entry` (un artefacto importado puede no tener
+   `index.html`);
+5. cualquier otra cosa → **404**.
+
+El punto 4 acotado a la raíz es deliberado: si cualquier ruta inexistente devolviera la
+entry, un `<img>` roto devolvería HTML con 200 y el fallo sería invisible.
+
+## 6. Alternativas descartadas
+
+- **SQLite como índice**: más rápido con miles de artefactos, pero añade un fichero
+  binario que hay que respaldar en orden. `index.json` + `reindex` es suficiente y
+  trivial de reconstruir.
+- **Content-addressable con dedupe a nivel de fichero** (estilo git: blobs sueltos +
+  árboles): dedupe mucho mejor entre versiones de un sitio, pero multiplica la
+  complejidad. Una captura de sitio ya se comprime a ~30%; se puede añadir después.
+- **Registro tipo OCI**: interesante si algún día hace falta `pull` autenticado y capas.
+  Hoy un `rclone copy` cubre el caso.
+- **firmar artefactos** (sigstore/minisign): pendiente; hoy la integridad se comprueba
+  con `verify`, no hay autenticidad.
+
+## 7. Lo que NO hace
+
+- No ejecuta JavaScript en modo `site` (wget no lo hace): las SPA salen vacías.
+- No sustituye a un archivo WARC cuando hace falta *replay* con URLs reescritas.
+- No cifra: si el artefacto sale del host, se lee entero.
