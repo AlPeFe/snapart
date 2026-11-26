@@ -73,7 +73,8 @@ snapart create https://example.com/article          # one page  -> 1 self-contai
 snapart create https://docs.example.com --kind site --level 2   # recursive crawl
 snapart ls                                          # catalog
 snapart show <ref>                                  # full manifest
-snapart view <ref> [--open]                          # minimal server, ~85 ms, ~23 MB
+snapart view <ref> [--open]                          # 5 ms / 10 MB if snapview (Go) is on PATH,
+                                                    # else Python (~90 ms / 23 MB); --python forces
 snapart serve <ref> [--port 8790] [--bind 0.0.0.0]   # full server for the LAN
 snapart open <ref>                                   # extract and launch browser, then exit
 snapart get <ref> ./out                             # extract

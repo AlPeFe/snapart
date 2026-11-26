@@ -6,3 +6,4 @@ __pycache__/
 snapstore/
 config.local.json
 .DS_Store
+go/snapview

@@ -129,7 +129,25 @@ moviendo los imports caros (`urllib.request`, `subprocess`, `shutil`, `hashlib`,
 bajó `view` de 26,6 MB / 102 ms a 22,9 MB / 85 ms. Por debajo de ~15 MB haría falta un
 binario nativo.
 
-## 8. Lo que NO hace
+## 8. Dos implementaciones, un formato
+
+El formato es el contrato, no el código. `snapview` (Go, `go/main.go`) implementa el mismo
+visor sobre los mismos `.snap`, con las mismas reglas de ruta y el mismo `/__snapart`.
+No comparten código; comparten especificación. La prueba es que la verificación cruzada
+da los mismos bytes y los mismos códigos en ambos.
+
+| | Go | Python |
+|---|---|---|
+| arranque | 5,1 ms | 93 ms |
+| RSS (sitio 5,1 MB) | 9,7 MB | 25,2 MB |
+| latencia (617 KB) | 0,93 ms | 1,00 ms |
+| instalado | 6,9 MB estático | 48 KB + intérprete |
+
+`snapart view` delega en `snapview` si está en el `PATH`; `--python` fuerza el de Python.
+Mantener los dos cuesta ~250 líneas de Go y evita que el proyecto dependa de un
+intérprete o de un binario: el que funcione en cada sitio.
+
+## 9. Lo que NO hace
 
 - No ejecuta JavaScript en modo `site` (wget no lo hace): las SPA salen vacías.
 - No sustituye a un archivo WARC cuando hace falta *replay* con URLs reescritas.

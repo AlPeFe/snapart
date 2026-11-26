@@ -130,13 +130,15 @@ pedido, así que un sitio de 5,1 MB ocupa lo mismo que una página de 529 KB.
 
 | modo | arranque | RSS | por petición |
 |---|---|---|---|
-| `view` página 529 KB | 85 ms | 22,9 MB | 4,1 ms |
-| `view` sitio 5,1 MB | 90 ms | 23,0 MB | 3,8 ms |
-| `serve` sitio 5,1 MB | 104 ms | 25,8 MB | 3,9 ms |
-| `open` (extrae y sale) | 0,22 s | 26,4 MB pico, después 0 | — |
+| `view` con **snapview** (Go) | **5,1 ms** | **9,7 MB** | 0,93 ms |
+| `view` (Python) | 93 ms | 25,2 MB | 1,00 ms |
+| `serve` (Python, LAN) | 104 ms | 25,8 MB | 3,9 ms |
+| `open` (extrae y sale) | 0,22 s | 26 MB pico, después 0 | — |
 
-De esos ~23 MB, ~14 MB son el intérprete de Python y ~6 MB módulos de la stdlib; el
-artefacto aporta 0. Por debajo de eso habría que compilar el servidor a binario.
+De los ~25 MB del modo Python, ~14 MB son el intérprete y ~6 MB la stdlib; el artefacto
+aporta 0. El visor en Go (`go/`) hace lo mismo con el mismo formato: si `snapview` está
+en el `PATH`, `snapart view` delega en él automáticamente (`--python` fuerza el de
+Python). Binario estático de 6,9 MB, sin dependencias.
 
 ## Límites
 
@@ -169,6 +171,9 @@ snapart/
 ├── skill/
 │   ├── SKILL.md             # skill portable (Claude Code, Codex, Hermes, opencode…)
 │   └── scripts/snapart      # runner que la skill invoca: busca el CLI en el repo o en PATH
+├── go/                      # visor nativo (snapview): ~5 ms y ~10 MB
+│   ├── main.go
+│   └── README.md
 ├── docs/
 │   ├── DESIGN.md            # decisiones y límites
 │   └── USAGE.md             # recetas de uso

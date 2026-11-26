@@ -51,6 +51,19 @@ if [ "$DO_SKILL" = 1 ]; then
   fi
 fi
 
+# visor nativo opcional (Go): misma semántica, arranque de milisegundos
+if [ -d "$SRC/go" ]; then
+  if command -v go >/dev/null 2>&1; then
+    if (cd "$SRC/go" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$BIN_DIR/snapview" .); then
+      echo "✓ snapview   $BIN_DIR/snapview ($(du -h "$BIN_DIR/snapview" | cut -f1), Go estático)"
+    else
+      echo "· no pude compilar snapview; 'snapart view' usará Python"
+    fi
+  else
+    echo "· sin Go: 'snapart view' usará el servidor en Python (~90 ms)"
+  fi
+fi
+
 if ! command -v snapart >/dev/null 2>&1; then
   case ":$PATH:" in
     *":$BIN_DIR:"*) ;;

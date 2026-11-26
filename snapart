@@ -643,13 +643,23 @@ def cmd_open(args) -> None:
 
 
 def cmd_view(args) -> None:
-    import webbrowser
-    """Servidor mínimo (socket pelado, HTTP/1.0) para VER un artefacto ya.
+    """Ver un artefacto ya, con el arranque más corto posible.
 
-    No importa http.server ni instancia ThreadingHTTPServer: arranca antes y ocupa
-    menos memoria que `serve`. Pensado para abrir y mirar; para exponerlo en red
-    con robustez, usa `serve`.
+    Si el binario nativo `snapview` (Go) está en el PATH, se delega en él: ~5 ms y
+    ~10 MB. Si no, se usa este servidor en Python (~90 ms, ~23 MB). Con --python se
+    fuerza esta implementación.
     """
+    import shutil
+    import webbrowser
+
+    native = shutil.which("snapview")
+    if native and not getattr(args, "python", False):
+        argv = [native, args.ref, "--port", str(args.port), "--bind", args.bind]
+        if getattr(args, "open", False):
+            argv.append("--open")
+        print(f"delegando en {native}", flush=True)
+        os.execv(native, argv)
+
     path, manifest = resolve(args.ref)
     c = CACHE.get(path)
     entry = manifest.get("entry") or ""
@@ -1117,6 +1127,7 @@ def main() -> None:
     v.add_argument("--port", type=int, default=0)
     v.add_argument("--bind", default="127.0.0.1")
     v.add_argument("--open", action="store_true")
+    v.add_argument("--python", action="store_true", help="no delegar en el binario Go")
     v.set_defaults(func=cmd_view)
 
     o = sub.add_parser("open", help="abrir el artefacto en el navegador (extrae y sale)")
