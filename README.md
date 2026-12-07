@@ -7,10 +7,11 @@ Sin dependencias: un solo script Python (stdlib). Funciona en Linux, macOS y Win
 desde la terminal, desde CI o desde cualquier agente/harness que sepa ejecutar comandos.
 
 ```bash
-snapart create https://example.com/article     # 1 página  -> 1 HTML autocontenido
-snapart create https://docs.example.com --kind site --level 2
+snapart create https://example.com/article --depth 1   # 1 página + recursos
+snapart create https://example.com/ --depth 2          # página + navegación/menús (hasta 15 págs)
+snapart create https://docs.example.com --depth 3      # sitio completo (tope 150 MB por defecto)
 snapart ls
-snapart serve 2f9879                           # http://127.0.0.1:8790
+snapart serve 2f9879                                   # http://127.0.0.1:8790
 ```
 
 ## Instalación
@@ -55,7 +56,8 @@ completo. El `index.json` se reescribe igual, bajo `flock`.
 
 | comando | qué hace |
 |---|---|
-| `create <url> [--kind page\|site] [--level N] [--tag t] [--label s]` | captura y empaqueta |
+| `create <url> [--depth 1\|2\|3] [--max-pages N] [--max-mb M]` | captura por nivel (1=página, 2=menús, 3=completo) |
+| `create <url> [--kind page\|site] [--level N] [--tag t] [--label s]` | captura avanzada / manual |
 | `create <url> --from-dir <dir>` | empaqueta algo ya descargado (import) |
 | `ls [--url U] [--json] [--limit N]` | catálogo |
 | `show <ref>` | manifest completo |

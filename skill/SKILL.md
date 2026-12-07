@@ -64,14 +64,19 @@ scripts/snapart selftest    # 8/8 offline in an isolated temp store (never pollu
 ## Workflow 1 — Capture & verify (snap)
 
 ```bash
-scripts/snapart create https://example.com/article                 # 1 page -> self-contained HTML (needs Chrome + single-file)
-scripts/snapart create https://example.com/article --kind site --level 0  # 1 page + assets via wget (no JS, includes CDNs)
-scripts/snapart create https://docs.example.com --kind site --level 1     # recursive static crawl
+scripts/snapart create https://example.com/article --depth 1              # level 1: current page + assets (single-file if available, else wget)
+scripts/snapart create https://example.com/article --depth 2 [--max-pages 15]  # level 2: page + main menus/nav links (offline clickable)
+scripts/snapart create https://docs.example.com --depth 3 [--max-mb 150]  # level 3: full recursive crawl with MB quota cap
 scripts/snapart create https://example.com/local --from-dir ./out --kind site
-scripts/snapart ls                                                 # catalog
-scripts/snapart show <ref>                                         # full manifest.json
-scripts/snapart verify <ref>|all                                   # hashes, totals, paths, no extra ZIP files
+scripts/snapart ls                                                        # catalog
+scripts/snapart show <ref>                                                # full manifest.json
+scripts/snapart verify <ref>|all                                          # hashes, totals, paths, no extra ZIP files
 ```
+
+Depth presets (`--depth`):
+- **`1`**: current page only + its CSS/JS/fonts/images (including CDNs). Fast (~2–5 s).
+- **`2`**: current page + up to `--max-pages` (default 15) internal pages, prioritizing `<nav>`/`<header>`/menu links and rewriting links for clean offline navigation.
+- **`3`**: full recursive site crawl (`wget -r --level=3`) bounded by `--max-mb` (default 150 MB; `0` = unlimited).
 
 `<ref>` accepts a full ID, an ID prefix (`59bca868`), a `.snap` file path (works without a store), or the original URL (resolved via `refs/<url-slug>/latest.id`).
 

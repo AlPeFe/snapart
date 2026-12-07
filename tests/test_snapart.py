@@ -343,6 +343,38 @@ class SnapartTestCase(unittest.TestCase):
             proc.stdout.close()
             proc.stderr.close()
 
+    def test_extract_nav_links_prioritizes_menus_and_filters_noise(self):
+        mod = load_snapart_module(self.store)
+        html = """<!doctype html>
+        <html><body>
+          <header>
+            <img src="logo.png">
+            <nav>
+              <a href="/">Inicio</a>
+              <a href="/catalogo.html">Catálogo</a>
+              <a href="/popular.html">Popular</a>
+              <a href="/login">Entrar</a>
+              <a href="https://externo.example/x">Externo</a>
+            </nav>
+          </header>
+          <main>
+            <a href="/articulo-1.html">Art 1</a>
+            <a href="/articulo-2.html?sort=asc">Con query</a>
+            <a href="/foto.jpg">Imagen</a>
+            <a href='\\""+USER.COVER+"\\".html'>Basura JS</a>
+            <a href="/articulo-3.html">Art 3</a>
+          </main>
+        </body></html>"""
+        urls = mod.extract_nav_links(html, "https://miweb.test/", max_pages=4)
+        self.assertEqual(urls, [
+            "https://miweb.test/",
+            "https://miweb.test/catalogo.html",
+            "https://miweb.test/popular.html",
+            "https://miweb.test/articulo-1.html",
+        ])
+        self.assertEqual(mod._base_domain("es.novelcool.com"), "novelcool.com")
+        self.assertEqual(mod._base_domain("docs.bbc.co.uk"), "bbc.co.uk")
+
 
 if __name__ == "__main__":
     unittest.main()

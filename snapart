@@ -402,7 +402,162 @@ def capture_page(url: str, workdir: Path) -> dict:
             "engine_version": proc.stdout.strip().splitlines()[0] if proc.stdout.strip() else ""}
 
 
-def capture_site(url: str, workdir: Path, level: int = 2) -> dict:
+def _base_domain(hostname: str) -> str:
+    """Dominio registrable aproximado para permitir subdominios CDN sin arrastrar trackers."""
+    host = (hostname or "").lower().strip(".")
+    parts = [p for p in host.split(".") if p]
+    if len(parts) <= 2:
+        return host
+    if len(parts[-1]) == 2 and parts[-2] in ("co", "com", "org", "net", "gov", "edu", "ac"):
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+_SKIP_LINK_EXTS = (
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".ico", ".bmp",
+    ".css", ".js", ".mjs", ".map", ".woff", ".woff2", ".ttf", ".eot", ".otf",
+    ".pdf", ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar",
+    ".mp4", ".webm", ".mp3", ".ogg", ".wav", ".avi", ".mov",
+    ".xml", ".rss", ".atom", ".json", ".txt",
+)
+_SKIP_LINK_RE = re.compile(
+    r"(?:^|/)(?:login|logout|signin|sign-in|signup|sign-up|register|auth|account|"
+    r"cart|checkout|search|feed|rss|wp-admin|wp-login|cdn-cgi)(?:$|/|\.)",
+    re.IGNORECASE,
+)
+_NAV_HINT_RE = re.compile(r"(?:^|[-_\s])(?:nav|navbar|menu|header|topbar|sidebar|cat|category|tabs)(?:$|[-_\s])", re.IGNORECASE)
+
+
+def extract_nav_links(html_text: str, base_url: str, max_pages: int = 15) -> list[str]:
+    """Extrae hasta `max_pages` URLs internas (incluyendo `base_url`), priorizando menús."""
+    from html.parser import HTMLParser
+    from urllib.parse import urldefrag, urljoin
+
+    max_pages = max(1, int(max_pages))
+    base_clean = urldefrag(base_url)[0]
+    base_host = (urlparse(base_clean).hostname or "").lower()
+    if max_pages == 1 or not base_host:
+        return [base_clean]
+
+    nav_links: list[str] = []
+    body_links: list[str] = []
+    seen = {base_clean.rstrip("/")}
+
+    _VOID_TAGS = frozenset({
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr",
+    })
+
+    class _NavParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.nav_stack: list[tuple[str, bool]] = []
+            self.in_nav = 0
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]):
+            t = tag.lower()
+            amap = {k.lower(): (v or "") for k, v in attrs}
+            is_nav = t in ("nav", "header") or amap.get("role", "").lower() == "navigation"
+            if not is_nav and t in ("div", "ul", "ol", "section", "aside"):
+                hint = f"{amap.get('class', '')} {amap.get('id', '')}"
+                if _NAV_HINT_RE.search(hint):
+                    is_nav = True
+            if t not in _VOID_TAGS:
+                self.nav_stack.append((t, is_nav))
+                if is_nav:
+                    self.in_nav += 1
+            if t != "a":
+                return
+            href = amap.get("href", "").strip()
+            if not href or href.startswith(("#", "javascript:", "mailto:", "tel:", "data:")):
+                return
+            if any(ch in href for ch in ('"', "'", "\\", "{", "}", "<", ">", "\n", "\r")):
+                return
+            abs_url = urldefrag(urljoin(base_clean, href))[0]
+            u = urlparse(abs_url)
+            if u.scheme not in ("http", "https") or (u.hostname or "").lower() != base_host:
+                return
+            path_l = (u.path or "/").lower()
+            if any(path_l.endswith(ext) for ext in _SKIP_LINK_EXTS):
+                return
+            if _SKIP_LINK_RE.search(path_l):
+                return
+            norm = abs_url.rstrip("/")
+            if norm in seen:
+                return
+            seen.add(norm)
+            if self.in_nav > 0 and not u.query:
+                nav_links.append(abs_url)
+            elif not u.query:
+                body_links.append(abs_url)
+
+        def handle_endtag(self, tag: str):
+            t = tag.lower()
+            for idx in range(len(self.nav_stack) - 1, -1, -1):
+                if self.nav_stack[idx][0] == t:
+                    for _, was_nav in self.nav_stack[idx:]:
+                        if was_nav:
+                            self.in_nav = max(0, self.in_nav - 1)
+                    del self.nav_stack[idx:]
+                    break
+
+    parser = _NavParser()
+    try:
+        parser.feed(html_text)
+    except Exception:
+        pass
+    selected = [base_clean] + (nav_links + body_links)[: max_pages - 1]
+    return selected
+
+
+def capture_nav(url: str, workdir: Path, max_pages: int = 15) -> dict:
+    """Nivel 2: página actual + navegación básica/menús internos, acotado por `max_pages`."""
+    import subprocess
+    import tempfile
+
+    u = urlparse(url)
+    t0 = time.time()
+    probe = subprocess.run(
+        ["wget", "-qO-", "--tries=2", "--timeout=20",
+         "--user-agent=Mozilla/5.0 (snapart)", url],
+        capture_output=True, timeout=60,
+    )
+    html_text = probe.stdout.decode("utf-8", errors="replace") if probe.stdout else ""
+    urls = extract_nav_links(html_text, url, max_pages=max_pages)
+
+    fd, list_path = tempfile.mkstemp(prefix="snapart-urls-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            for item in urls:
+                fh.write(item + "\n")
+        base_dom = _base_domain(u.hostname or "")
+        cmd = [
+            "wget",
+            f"--input-file={list_path}",
+            "--page-requisites", "--span-hosts", f"--domains={base_dom}",
+            "--adjust-extension", "--convert-links",
+            "--no-host-directories", "--restrict-file-names=windows",
+            "--tries=2", "--timeout=20", "--wait=0.1",
+            "-e", "robots=off", "--user-agent=Mozilla/5.0 (snapart)",
+            f"--directory-prefix={workdir}",
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+    finally:
+        Path(list_path).unlink(missing_ok=True)
+
+    if not any(workdir.rglob("*.htm*")):
+        die(f"wget no descargó HTML (rc={proc.returncode})")
+    return {
+        "capture_seconds": round(time.time() - t0, 1),
+        "engine": "wget",
+        "depth": 2,
+        "pages_requested": len(urls),
+        "engine_version": subprocess.run(["wget", "--version"], capture_output=True,
+                                         text=True).stdout.splitlines()[0],
+    }
+
+
+def capture_site(url: str, workdir: Path, level: int = 2, max_mb: int = 0) -> dict:
     import subprocess
     u = urlparse(url)
     t0 = time.time()
@@ -411,8 +566,10 @@ def capture_site(url: str, workdir: Path, level: int = 2) -> dict:
               "--tries=2", "--timeout=25", "-e", "robots=off",
               "--user-agent=Mozilla/5.0 (snapart)",
               f"--directory-prefix={workdir}"]
+    if max_mb and max_mb > 0:
+        common.append(f"--quota={max_mb}m")
     if level <= 0:
-        # --level 0: sólo esta página y sus recursos (CSS/JS/imágenes/fuentes, incluyendo CDNs), sin crawl recursivo
+        # sólo esta página y sus recursos (CSS/JS/imágenes/fuentes, incluyendo CDNs), sin crawl recursivo
         cmd = ["wget", "--span-hosts", *common, url]
     else:
         cmd = ["wget", "-r", "-N", "--no-parent", f"--level={level}",
@@ -434,8 +591,9 @@ def pack(manifest: dict, workdir: Path, dest: Path) -> None:
             zf.write(workdir / f["path"], arcname=f["path"])
 
 
-def create(url: str | None, kind: str = "page", level: int = 2, from_dir: str | None = None,
-           tags: list[str] | None = None, label: str = "", quiet: bool = False) -> dict:
+def create(url: str | None, kind: str = "page", level: int | None = None, from_dir: str | None = None,
+           tags: list[str] | None = None, label: str = "", quiet: bool = False,
+           depth: int | None = None, max_pages: int = 15, max_mb: int = 150) -> dict:
     import platform
     import secrets
     import shutil
@@ -455,10 +613,29 @@ def create(url: str | None, kind: str = "page", level: int = 2, from_dir: str | 
                     shutil.copy2(p, workdir / rel)
             info = {"capture_seconds": 0, "engine": "import"}
             url = url or f"file://{src}"
+        elif depth is not None:
+            if not url:
+                die("falta la URL")
+            if depth == 1:
+                if kind == "page" and find_single_file() and find_chrome():
+                    info = capture_page(url, workdir)
+                else:
+                    kind = "site"
+                    info = capture_site(url, workdir, level=0)
+                info["depth"] = 1
+            elif depth == 2:
+                kind = "site"
+                info = capture_nav(url, workdir, max_pages=max_pages)
+            else:
+                kind = "site"
+                crawl_level = 3 if level is None else level
+                info = capture_site(url, workdir, level=crawl_level, max_mb=max_mb)
+                info["depth"] = 3
         elif kind == "site":
             if not url:
                 die("falta la URL")
-            info = capture_site(url, workdir, level)
+            info = capture_site(url, workdir, level=2 if level is None else level,
+                                max_mb=max_mb if level is not None and level > 0 else 0)
         else:
             if not url:
                 die("falta la URL")
@@ -886,7 +1063,8 @@ def cmd_serve(args) -> None:
 
 # ------------------------------------------------------------------ comandos
 def cmd_create(args) -> None:
-    create(args.url, args.kind, args.level, args.from_dir, args.tag, args.label)
+    create(args.url, args.kind, args.level, args.from_dir, args.tag, args.label,
+           depth=args.depth, max_pages=args.max_pages, max_mb=args.max_mb)
 
 
 def cmd_ls(args) -> None:
@@ -1298,8 +1476,14 @@ def main() -> None:
 
     c = sub.add_parser("create", help="captura y empaqueta")
     c.add_argument("url", nargs="?")
+    c.add_argument("--depth", type=int, choices=(1, 2, 3), default=None,
+                   help="nivel de captura: 1=página actual, 2=navegación/menús, 3=sitio completo")
+    c.add_argument("--max-pages", type=int, default=15,
+                   help="máximo de páginas en --depth 2 (por defecto: 15)")
+    c.add_argument("--max-mb", type=int, default=150,
+                   help="cuota máxima en MB en --depth 3 (0 = sin límite, por defecto: 150)")
     c.add_argument("--kind", choices=("page", "site"), default="page")
-    c.add_argument("--level", type=int, default=2)
+    c.add_argument("--level", type=int, default=None)
     c.add_argument("--from-dir", help="empaquetar un directorio ya existente")
     c.add_argument("--tag", action="append", default=[])
     c.add_argument("--label", default="")
