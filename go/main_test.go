@@ -2,7 +2,9 @@ package main
 
 import (
 	"archive/zip"
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -128,6 +130,78 @@ func TestGuessMemberAndHandler(t *testing.T) {
 	check(http.MethodGet, "/__snapart/manifest.json", http.StatusOK, "snapart/1")
 	check(http.MethodHead, "/__snapart/manifest.json", http.StatusOK, "")
 	check(http.MethodHead, "/about", http.StatusOK, "")
+}
+
+func TestRawGzipETagAndServeMode(t *testing.T) {
+	dir := t.TempDir()
+	bigHTML := "<!doctype html><h1>" + strings.Repeat("hola snapart ", 80) + "</h1>"
+	snapPath := makeTestSnap(t, dir, map[string]string{
+		"index.html": bigHTML,
+	}, "index.html")
+
+	a, err := openArtifact(snapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Reader.Close()
+	a.Manifest.URL = "https://example.com/?x=<script>alert(1)</script>"
+
+	h := handler(a, serverOpts{ServeMode: true, Quiet: true})
+
+	// 1) Accept-Encoding: gzip -> Content-Encoding: gzip y descomprime byte-a-byte al HTML original
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip, deflate")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", rec.Header().Get("Content-Encoding"))
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatalf("missing ETag header")
+	}
+	gr, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatalf("invalid gzip stream: %v", err)
+	}
+	gotBytes, err := io.ReadAll(gr)
+	if err != nil {
+		t.Fatalf("gzip read failed: %v", err)
+	}
+	gr.Close()
+	if string(gotBytes) != bigHTML {
+		t.Fatalf("decompressed mismatch: len %d != %d", len(gotBytes), len(bigHTML))
+	}
+
+	// 2) If-None-Match con el ETag -> 304 Not Modified sin cuerpo
+	req304 := httptest.NewRequest(http.MethodGet, "/", nil)
+	req304.Header.Set("If-None-Match", etag)
+	rec304 := httptest.NewRecorder()
+	h.ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified {
+		t.Fatalf("304 check: code = %d, want 304", rec304.Code)
+	}
+	if rec304.Body.Len() != 0 {
+		t.Fatalf("304 returned %d bytes", rec304.Body.Len())
+	}
+
+	// 3) Modo serve 404 devuelve listado HTML con XSS escapado
+	req404 := httptest.NewRequest(http.MethodGet, "/no-existe", nil)
+	rec404 := httptest.NewRecorder()
+	h.ServeHTTP(rec404, req404)
+	if rec404.Code != http.StatusNotFound {
+		t.Fatalf("404 code = %d", rec404.Code)
+	}
+	if !strings.Contains(rec404.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("404 Content-Type = %q, want text/html", rec404.Header().Get("Content-Type"))
+	}
+	body404 := rec404.Body.String()
+	if strings.Contains(body404, "<script>alert(1)</script>") || !strings.Contains(body404, "&lt;script&gt;") {
+		t.Fatalf("404 HTML not escaped properly: %s", body404)
+	}
 }
 
 func TestResolveByURLWithPath(t *testing.T) {

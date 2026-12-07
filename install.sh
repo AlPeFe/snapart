@@ -35,7 +35,7 @@ echo "✓ CLI        $BIN_DIR/snapart"
 if [ "$DO_SKILL" = 1 ]; then
   if [ -z "$SKILL_DIRS" ]; then
     for cand in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.hermes/skills" \
-                "$HOME/.config/opencode/skill" "$HOME/.config/agents/skills"; do
+                "$HOME/.agents/skills" "$HOME/.config/opencode/skill" "$HOME/.config/agents/skills"; do
       [ -d "$cand" ] && SKILL_DIRS="${SKILL_DIRS:+$SKILL_DIRS$NL}$cand"
     done
   fi
@@ -50,8 +50,9 @@ if [ "$DO_SKILL" = 1 ]; then
       mkdir -p "$d/snapart/scripts"
       cp "$SRC/skill/SKILL.md" "$d/snapart/SKILL.md"
       cp "$SRC/skill/scripts/snapart" "$d/snapart/scripts/snapart"
-      chmod 0755 "$d/snapart/scripts/snapart"
-      echo "✓ skill      $d/snapart/SKILL.md (+ scripts/snapart)"
+      cp "$SRC/skill/scripts/snapserve" "$d/snapart/scripts/snapserve"
+      chmod 0755 "$d/snapart/scripts/snapart" "$d/snapart/scripts/snapserve"
+      echo "✓ skill      $d/snapart/SKILL.md (+ scripts/snapart, scripts/snapserve)"
     done
     IFS=$OLD_IFS
   fi

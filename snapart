@@ -707,6 +707,41 @@ li span{{color:#6b7488;font-size:12px;margin-left:8px}}.meta{{color:#9aa3b5;marg
     return Handler
 
 
+def find_snapview() -> str | None:
+    """Localiza el binario nativo `snapview` (Go): env, PATH o junto al CLI."""
+    import shutil
+    env = os.environ.get("SNAPART_SNAPVIEW") or CFG.get("snapview")
+    if env:
+        p = Path(env).expanduser()
+        if p.is_file() and os.access(str(p), os.X_OK):
+            return str(p)
+    w = shutil.which("snapview")
+    if w:
+        return w
+    here = Path(__file__).resolve().parent
+    names = ("snapview.exe", "snapview") if os.name == "nt" else ("snapview",)
+    for base in (here, here / "go"):
+        for name in names:
+            cand = base / name
+            if cand.is_file() and os.access(str(cand), os.X_OK):
+                return str(cand)
+    return None
+
+
+def _exec_snapview(native: str, args, serve_mode: bool = False) -> None:
+    argv = [native, args.ref, "--port", str(args.port), "--bind", args.bind]
+    if serve_mode:
+        argv.append("--serve")
+    if getattr(args, "open", False):
+        argv.append("--open")
+    if getattr(args, "quiet", False):
+        argv.append("--quiet")
+    if os.name == "nt":
+        import subprocess
+        raise SystemExit(subprocess.call(argv))
+    os.execv(native, argv)
+
+
 def cmd_open(args) -> None:
     import tempfile
     import webbrowser
@@ -716,7 +751,9 @@ def cmd_open(args) -> None:
     desaparecer. El navegador lee del disco.
     """
     if args.serve:
-        return cmd_serve(argparse.Namespace(ref=args.ref, port=args.port, bind="127.0.0.1", open=True))
+        return cmd_serve(argparse.Namespace(
+            ref=args.ref, port=args.port, bind="127.0.0.1",
+            open=True, quiet=False, python=False))
     path, manifest = resolve(args.ref)
     dest = Path(tempfile.mkdtemp(prefix="snapart-view-"))
     extract_zip(path, dest)
@@ -737,20 +774,15 @@ def cmd_open(args) -> None:
 def cmd_view(args) -> None:
     """Ver un artefacto ya, con el arranque más corto posible.
 
-    Si el binario nativo `snapview` (Go) está en el PATH, se delega en él: ~5 ms y
+    Si el binario nativo `snapview` (Go) está disponible, se delega en él: ~5 ms y
     ~10 MB. Si no, se usa este servidor en Python (~90 ms, ~23 MB). Con --python se
     fuerza esta implementación.
     """
-    import shutil
     import webbrowser
 
-    native = shutil.which("snapview")
+    native = find_snapview()
     if native and not getattr(args, "python", False):
-        argv = [native, args.ref, "--port", str(args.port), "--bind", args.bind]
-        if getattr(args, "open", False):
-            argv.append("--open")
-        print(f"delegando en {native}", flush=True)
-        os.execv(native, argv)
+        _exec_snapview(native, args, serve_mode=False)
 
     path, manifest = resolve(args.ref)
     c = CACHE.get(path)
@@ -822,9 +854,12 @@ def cmd_view(args) -> None:
 def cmd_serve(args) -> None:
     import webbrowser
     from http.server import ThreadingHTTPServer  # local: sólo lo paga este comando
+    native = find_snapview()
+    if native and not getattr(args, "python", False):
+        _exec_snapview(native, args, serve_mode=True)
     path, manifest = resolve(args.ref)
     port = args.port
-    handler = make_handler(path, "")
+    handler = make_handler(path, "", quiet=getattr(args, "quiet", False))
     httpd = ThreadingHTTPServer((args.bind, port), handler)
     actual_port = httpd.server_address[1]
     url = f"http://{'127.0.0.1' if args.bind in ('0.0.0.0', '') else args.bind}:{actual_port}"
@@ -1145,11 +1180,13 @@ def cmd_doctor(args) -> None:
     sf = find_single_file()
     wget = shutil.which("wget")
     node = shutil.which("node")
+    snapview = find_snapview()
     rows += [
         ("chrome", str(chrome) if chrome else "no encontrado", bool(chrome)),
         ("single-file", " ".join(sf) if sf else "no encontrado", bool(sf)),
         ("node", node or "no encontrado (sólo necesario para single-file)", bool(node)),
         ("wget", wget or "no encontrado", bool(wget)),
+        ("snapview", snapview or "opcional (serve/view usarán Python)", True),
         ("rclone", shutil.which("rclone") or "opcional (sólo para destinos remotos)", True),
     ]
     for name, value, ok in rows:
@@ -1157,6 +1194,7 @@ def cmd_doctor(args) -> None:
     print()
     print(f"  modo page (1 fichero):  {'disponible' if (chrome and sf) else 'NO disponible'}")
     print(f"  modo site (crawl):      {'disponible' if wget else 'NO disponible'}")
+    print(f"  servidor (serve/view):  {'Go (snapview)' if snapview else 'Python (stdlib)'}")
     print(f"  config:                 {CONFIG_PATH}{'' if CONFIG_PATH.exists() else ' (no existe)'}")
     print(f"  store:                  {STORE}")
 
@@ -1272,11 +1310,13 @@ def main() -> None:
         s.add_argument("ref")
         s.set_defaults(func=fn)
 
-    sv = sub.add_parser("serve", help="servir el artefacto por HTTP sin extraer")
+    sv = sub.add_parser("serve", help="servir el artefacto por HTTP sin extraer (Go si está disponible)")
     sv.add_argument("ref")
     sv.add_argument("--port", type=int, default=8790)
     sv.add_argument("--bind", default="127.0.0.1")
     sv.add_argument("--open", action="store_true")
+    sv.add_argument("--quiet", action="store_true", help="sin log de peticiones")
+    sv.add_argument("--python", action="store_true", help="no delegar en el binario Go")
     sv.set_defaults(func=cmd_serve)
 
     v = sub.add_parser("view", help="ver un artefacto ya: servidor mínimo, arranque rápido")

@@ -1,16 +1,21 @@
-// snapview — sirve un artefacto .snap de snapart sin extraerlo y sin proceso residente
-// pesado. Mismo formato y misma semántica de rutas que el CLI en Python, pero en un
-// binario estático: arranque de milisegundos y unos pocos MB de RSS.
+// snapview — visor y servidor HTTP estático en Go para artefactos .snap de snapart.
 //
-//	snapview <id|prefijo|fichero.snap|url> [--port 8790] [--bind 127.0.0.1] [--open]
+// Mismo formato y misma semántica de rutas que el CLI en Python, en un binario
+// estático sin dependencias externas: arranque en ~5 ms, ~10 MB de RSS, HTTP/1.1
+// keep-alive, ETag/304 y servido gzip sin descomprimir el Deflate del ZIP.
+//
+//	snapview <id|prefijo|fichero.snap|url> [--port 0] [--bind 127.0.0.1] [--serve] [--open] [--quiet]
 package main
 
 import (
 	"archive/zip"
+	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"mime"
@@ -19,11 +24,13 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -55,15 +62,20 @@ type Artifact struct {
 	Manifest Manifest
 	Reader   *zip.ReadCloser
 	Index    map[string]*zip.File
-	Raw      []byte // manifest.json tal cual
+	Hashes   map[string]string // path -> sha256 para ETag
+	Raw      []byte            // manifest.json tal cual
 }
 
-func openArtifact(path string) (*Artifact, error) {
-	zr, err := zip.OpenReader(path)
+func openArtifact(p string) (*Artifact, error) {
+	zr, err := zip.OpenReader(p)
 	if err != nil {
 		return nil, err
 	}
-	a := &Artifact{Path: path, Reader: zr, Index: make(map[string]*zip.File, len(zr.File))}
+	a := &Artifact{
+		Path:   p,
+		Reader: zr,
+		Index:  make(map[string]*zip.File, len(zr.File)),
+	}
 	for _, f := range zr.File {
 		a.Index[f.Name] = f
 	}
@@ -87,6 +99,12 @@ func openArtifact(path string) (*Artifact, error) {
 	if err := json.Unmarshal(raw, &a.Manifest); err != nil {
 		zr.Close()
 		return nil, fmt.Errorf("manifest inválido: %w", err)
+	}
+	a.Hashes = make(map[string]string, len(a.Manifest.Files))
+	for _, f := range a.Manifest.Files {
+		if f.SHA256 != "" {
+			a.Hashes[f.Path] = f.SHA256
+		}
 	}
 	return a, nil
 }
@@ -346,14 +364,167 @@ func contentType(name string) string {
 	return "application/octet-stream"
 }
 
+func human(n int64) string {
+	units := []string{"B", "KB", "MB", "GB", "TB"}
+	v := float64(n)
+	for _, u := range units {
+		if v < 1024 || u == "TB" {
+			if u == "B" {
+				return fmt.Sprintf("%.0f %s", v, u)
+			}
+			return fmt.Sprintf("%.1f %s", v, u)
+		}
+		v /= 1024
+	}
+	return fmt.Sprintf("%.1f TB", v)
+}
+
+func acceptsGzip(r *http.Request) bool {
+	ae := strings.ToLower(r.Header.Get("Accept-Encoding"))
+	for _, part := range strings.Split(ae, ",") {
+		part = strings.TrimSpace(part)
+		if part == "gzip" || strings.HasPrefix(part, "gzip;") {
+			if strings.Contains(part, "q=0") && !strings.Contains(part, "q=0.") {
+				return false
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func canServeRawGzip(f *zip.File) bool {
+	// Envolver el Deflate crudo del ZIP en cabecera+tráiler gzip (18 B) evita descomprimir
+	// en CPU, siempre que el resultado sea estrictamente menor que el fichero sin comprimir.
+	return f.Method == zip.Deflate &&
+		f.UncompressedSize64 > 256 &&
+		f.UncompressedSize64 < (1<<32) &&
+		f.CompressedSize64+18 < f.UncompressedSize64
+}
+
+var gzipHeader = [10]byte{0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff}
+
+func writeRawGzip(w io.Writer, f *zip.File) error {
+	raw, err := f.OpenRaw()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(gzipHeader[:]); err != nil {
+		return err
+	}
+	if _, err := io.Copy(w, raw); err != nil {
+		return err
+	}
+	var trailer [8]byte
+	binary.LittleEndian.PutUint32(trailer[0:4], f.CRC32)
+	binary.LittleEndian.PutUint32(trailer[4:8], uint32(f.UncompressedSize64))
+	_, err = w.Write(trailer[:])
+	return err
+}
+
+func etagMatches(headerVal, etag string) bool {
+	if headerVal == "" || etag == "" {
+		return false
+	}
+	for _, part := range strings.Split(headerVal, ",") {
+		p := strings.TrimSpace(part)
+		if p == "*" || p == etag || strings.TrimPrefix(p, "W/") == etag {
+			return true
+		}
+	}
+	return false
+}
+
+func escapeURLPath(p string) string {
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	return strings.Join(segs, "/")
+}
+
+func renderIndexHTML(a *Artifact) string {
+	m := a.Manifest
+	files := make([]File, len(m.Files))
+	copy(files, m.Files)
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	if len(files) > 4000 {
+		files = files[:4000]
+	}
+	var rows strings.Builder
+	for _, f := range files {
+		fmt.Fprintf(&rows, "<li><a href=\"/%s\">%s</a> <span>%s</span></li>\n",
+			escapeURLPath(f.Path), html.EscapeString(f.Path), human(f.Bytes))
+	}
+	urlTxt := m.URL
+	if urlTxt == "" {
+		urlTxt = "local"
+	}
+	short16 := m.ID
+	if len(short16) > 16 {
+		short16 = short16[:16]
+	}
+	return fmt.Sprintf(`<!doctype html><meta charset=utf-8><title>snapart %s</title>
+<style>body{background:#0e0f13;color:#e8eaf0;font:14px ui-sans-serif,system-ui;margin:0;padding:28px}
+a{color:#8b98ff;text-decoration:none}a:hover{text-decoration:underline}
+h1{font-size:18px;margin:0 0 4px}code{color:#9aa3b5}li{margin:2px 0;list-style:none}
+li span{color:#6b7488;font-size:12px;margin-left:8px}.meta{color:#9aa3b5;margin-bottom:16px;font-family:ui-monospace}</style>
+<h1>%s</h1>
+<div class="meta">%s · %d ficheros · %s · %s · id <code>%s</code></div>
+<ul>%s</ul>`,
+		html.EscapeString(short(m.ID)),
+		html.EscapeString(urlTxt),
+		html.EscapeString(m.Kind),
+		m.FilesCount,
+		human(m.TotalBytes),
+		html.EscapeString(m.Created),
+		html.EscapeString(short16),
+		rows.String(),
+	)
+}
+
 // ---------------------------------------------------------------- servidor
 
-func handler(a *Artifact) http.Handler {
+type serverOpts struct {
+	ServeMode bool // listado HTML 404 + log de peticiones + cache más larga
+	Quiet     bool
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+func handler(a *Artifact, opts ...serverOpts) http.Handler {
+	var opt serverOpts
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	cacheControl := "public, max-age=600"
+	if opt.ServeMode {
+		cacheControl = "public, max-age=3600"
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		rel := strings.Trim(r.URL.Path, "/")
+		w.Header().Set("Server", "snapview/"+version)
 
 		if rel == "__snapart" || rel == "__snapart/manifest.json" || rel == "manifest.json" {
+			etag := ""
+			if a.Manifest.ID != "" {
+				etag = `"` + a.Manifest.ID + `"`
+				w.Header().Set("ETag", etag)
+				if etagMatches(r.Header.Get("If-None-Match"), etag) {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+			}
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.Header().Set("Content-Length", fmt.Sprint(len(a.Raw)))
 			if r.Method != http.MethodHead {
@@ -364,6 +535,20 @@ func handler(a *Artifact) http.Handler {
 
 		name := guessMember(a, rel)
 		if name == "" {
+			code := http.StatusNotFound
+			if opt.ServeMode && rel == "" {
+				code = http.StatusOK
+			}
+			if opt.ServeMode {
+				body := renderIndexHTML(a)
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+				w.WriteHeader(code)
+				if r.Method != http.MethodHead {
+					io.WriteString(w, body)
+				}
+				return
+			}
 			var sb strings.Builder
 			fmt.Fprintf(&sb, "404 · no está en el artefacto: /%s\n\n", rel)
 			for _, f := range a.Manifest.Files {
@@ -378,10 +563,37 @@ func handler(a *Artifact) http.Handler {
 			}
 			return
 		}
+
 		f := a.Index[name]
+		if sha, ok := a.Hashes[name]; ok {
+			etag := `"` + sha + `"`
+			w.Header().Set("ETag", etag)
+			if etagMatches(r.Header.Get("If-None-Match"), etag) {
+				w.Header().Set("Cache-Control", cacheControl)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+
 		w.Header().Set("Content-Type", contentType(name))
+		w.Header().Set("Cache-Control", cacheControl)
+
+		if canServeRawGzip(f) {
+			w.Header().Add("Vary", "Accept-Encoding")
+			if acceptsGzip(r) {
+				w.Header().Set("Content-Encoding", "gzip")
+				w.Header().Set("Content-Length", fmt.Sprint(f.CompressedSize64+18))
+				if r.Method == http.MethodHead {
+					return
+				}
+				if err := writeRawGzip(w, f); err != nil {
+					log.Printf("aviso: fallo sirviendo gzip %s: %v", name, err)
+				}
+				return
+			}
+		}
+
 		w.Header().Set("Content-Length", fmt.Sprint(f.UncompressedSize64))
-		w.Header().Set("Cache-Control", "public, max-age=600")
 		if r.Method == http.MethodHead {
 			return
 		}
@@ -396,18 +608,26 @@ func handler(a *Artifact) http.Handler {
 			log.Printf("aviso: %s servido incompleto (%d/%d)", name, n, f.UncompressedSize64)
 		}
 	})
+
+	if opt.ServeMode && !opt.Quiet {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			mux.ServeHTTP(rec, r)
+			log.Printf("%s %s %s %d", r.RemoteAddr, r.Method, r.URL.RequestURI(), rec.status)
+		})
+	}
 	return mux
 }
 
-func openBrowser(url string) {
+func openBrowser(u string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", url)
+		cmd = exec.Command("open", u)
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", u)
 	default:
-		cmd = exec.Command("xdg-open", url)
+		cmd = exec.Command("xdg-open", u)
 	}
 	if err := cmd.Start(); err != nil {
 		log.Printf("no pude abrir el navegador: %v", err)
@@ -416,11 +636,12 @@ func openBrowser(url string) {
 
 func main() {
 	var (
-		port  = flag.Int("port", 0, "puerto (0 = uno libre)")
-		bind  = flag.String("bind", "127.0.0.1", "interfaz")
-		open  = flag.Bool("open", false, "abrir el navegador al arrancar")
-		quiet = flag.Bool("quiet", false, "sin log de peticiones")
-		ver   = flag.Bool("version", false, "versión")
+		port      = flag.Int("port", 0, "puerto (0 = uno libre)")
+		bind      = flag.String("bind", "127.0.0.1", "interfaz")
+		serveMode = flag.Bool("serve", false, "modo servidor completo (listado HTML 404 y log)")
+		open      = flag.Bool("open", false, "abrir el navegador al arrancar")
+		quiet     = flag.Bool("quiet", false, "sin log de peticiones")
+		ver       = flag.Bool("version", false, "versión")
 	)
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "snapview %s — sirve un .snap sin extraerlo\n\n", version)
@@ -439,13 +660,13 @@ func main() {
 		os.Exit(2)
 	}
 
-	path, err := resolve(flag.Arg(0))
+	p, err := resolve(flag.Arg(0))
 	if err != nil {
 		log.Fatal(err)
 	}
-	a, err := openArtifact(path)
+	a, err := openArtifact(p)
 	if err != nil {
-		log.Fatalf("no puedo abrir %s: %v", path, err)
+		log.Fatalf("no puedo abrir %s: %v", p, err)
 	}
 	defer a.Reader.Close()
 
@@ -463,8 +684,14 @@ func main() {
 	if a.Manifest.Entry != "" && a.Manifest.Entry != "index.html" {
 		target = base + "/" + a.Manifest.Entry
 	}
-	fmt.Printf("snapview %s · %s · %d ficheros · %s\n", short(a.Manifest.ID), a.Manifest.Kind,
-		len(a.Manifest.Files), target)
+	if *serveMode {
+		fmt.Printf("snapart sirviendo %s (%s, %d ficheros) en %s [Go]\n", short(a.Manifest.ID),
+			a.Manifest.Kind, len(a.Manifest.Files), base)
+		fmt.Printf("  abre: %s\n", target)
+	} else {
+		fmt.Printf("snapview %s · %s · %d ficheros · %s\n", short(a.Manifest.ID), a.Manifest.Kind,
+			len(a.Manifest.Files), target)
+	}
 
 	if *open {
 		go func() { time.Sleep(40 * time.Millisecond); openBrowser(target) }()
@@ -472,7 +699,20 @@ func main() {
 	if *quiet {
 		log.SetOutput(io.Discard)
 	}
-	srv := &http.Server{Handler: handler(a), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{
+		Handler:           handler(a, serverOpts{ServeMode: *serveMode, Quiet: *quiet}),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}()
+
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}

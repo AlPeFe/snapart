@@ -297,6 +297,51 @@ class SnapartTestCase(unittest.TestCase):
         self.assertTrue((bin_dir / "snapart").is_file())
         self.assertTrue((skill_dir / "snapart" / "SKILL.md").is_file())
         self.assertTrue((skill_dir / "snapart" / "scripts" / "snapart").is_file())
+        self.assertTrue((skill_dir / "snapart" / "scripts" / "snapserve").is_file())
+
+    def test_serve_and_snapserve_delegate_to_snapview_and_fallback(self):
+        if os.name == "nt":
+            self.skipTest("wrapper POSIX sh")
+        fake_sv = self.tmp / "snapview"
+        fake_sv.write_text("#!/bin/sh\necho \"FAKE_SNAPVIEW $*\"\n", encoding="utf-8")
+        fake_sv.chmod(0o755)
+
+        env = os.environ.copy()
+        env["SNAPSTORE"] = str(self.store)
+        env["SNAPART_SNAPVIEW"] = str(fake_sv)
+
+        # snapart serve delega en snapview --serve
+        r_serve = subprocess.run(
+            [sys.executable, str(CLI), "serve", "deadbeef", "--port", "9090", "--quiet"],
+            env=env, capture_output=True, text=True, check=True,
+        )
+        self.assertIn("FAKE_SNAPVIEW deadbeef --port 9090 --bind 127.0.0.1 --serve --quiet", r_serve.stdout)
+
+        # skill/scripts/snapserve ejecuta snapview --serve --port 8790 por defecto
+        snapserve = REPO / "skill" / "scripts" / "snapserve"
+        r_skill = subprocess.run(
+            [str(snapserve), "deadbeef"],
+            env=env, capture_output=True, text=True, check=True,
+        )
+        self.assertIn("FAKE_SNAPVIEW --serve --port 8790 deadbeef", r_skill.stdout)
+
+        # Con --python, skill/scripts/snapserve cae al CLI Python
+        run_cli(self.store, "create", "https://example.com/", "--kind", "site", "--from-dir", str(self.site))
+        art_id = json.loads((self.store / "index.json").read_text(encoding="utf-8"))["artifacts"][0]["id"]
+        proc = subprocess.Popen(
+            [str(snapserve), art_id[:8], "--python", "--port", "0", "--quiet"],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            line = proc.stdout.readline().strip()
+            self.assertIn("http://127.0.0.1:", line)
+            base = line.split(" en ")[-1].rstrip("/")
+            self.assertIn(b"Inicio", urllib.request.urlopen(base + "/").read())
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+            proc.stdout.close()
+            proc.stderr.close()
 
 
 if __name__ == "__main__":

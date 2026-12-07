@@ -136,9 +136,11 @@ pedido, así que un sitio de 5,1 MB ocupa lo mismo que una página de 529 KB.
 | `open` (extrae y sale) | 0,22 s | 26 MB pico, después 0 | — |
 
 De los ~25 MB del modo Python, ~14 MB son el intérprete y ~6 MB la stdlib; el artefacto
-aporta 0. El visor en Go (`go/`) hace lo mismo con el mismo formato: si `snapview` está
-en el `PATH`, `snapart view` delega en él automáticamente (`--python` fuerza el de
-Python). Binario estático de 6,9 MB, sin dependencias.
+aporta 0. El servidor en Go (`go/`, binario `snapview`) sirve el mismo formato con HTTP/1.1
+keep-alive, `ETag`/`304` y `gzip` directo sin descomprimir el Deflate del ZIP: si `snapview`
+está en el `PATH` (o en `SNAPART_SNAPVIEW`), tanto `snapart view` como `snapart serve`
+delegan en él automáticamente (`--python` fuerza el servidor en Python). Binario estático
+de ~7 MB, sin dependencias.
 
 ## Límites
 
@@ -169,8 +171,10 @@ snapart doctor && snapart selftest
 snapart/
 ├── snapart                  # el CLI completo (un fichero, stdlib, ejecutable)
 ├── skill/
-│   ├── SKILL.md             # skill portable (Claude Code, Codex, Hermes, opencode…)
-│   └── scripts/snapart      # runner que la skill invoca: busca el CLI en el repo o en PATH
+│   ├── SKILL.md             # skill portable unificada: captura + servido rápido
+│   └── scripts/
+│       ├── snapart          # runner del CLI (repo o PATH) + detecta snapview
+│       └── snapserve        # runner directo de servido rápido (Go snapview o Python)
 ├── go/                      # visor nativo (snapview): ~5 ms y ~10 MB
 │   ├── main.go
 │   └── README.md
