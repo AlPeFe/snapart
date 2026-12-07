@@ -10,12 +10,14 @@ set -eu
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 SKILL_DIRS="${SKILL_DIRS:-}"
+NL='
+'
 DO_SKILL=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --bin)        BIN_DIR="$2"; shift 2 ;;
-    --skills-dir) SKILL_DIRS="$SKILL_DIRS $2"; shift 2 ;;
+    --skills-dir) SKILL_DIRS="${SKILL_DIRS:+$SKILL_DIRS$NL}$2"; shift 2 ;;
     --no-skill)   DO_SKILL=0; shift ;;
     -h|--help)    sed -n '2,9p' "$0"; exit 0 ;;
     *) echo "opción desconocida: $1" >&2; exit 2 ;;
@@ -30,24 +32,36 @@ mkdir -p "$BIN_DIR"
 install -m 0755 "$SRC/snapart" "$BIN_DIR/snapart"
 echo "✓ CLI        $BIN_DIR/snapart"
 
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/snapart"
+if [ -f "$SRC/go/catalog.html" ]; then
+  mkdir -p "$DATA_DIR"
+  cp "$SRC/go/catalog.html" "$DATA_DIR/catalog.html"
+  echo "✓ catálogo   $DATA_DIR/catalog.html"
+fi
+
 if [ "$DO_SKILL" = 1 ]; then
-  if [ -z "${SKILL_DIRS# }" ]; then
+  if [ -z "$SKILL_DIRS" ]; then
     for cand in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.hermes/skills" \
-                "$HOME/.config/opencode/skill" "$HOME/.config/agents/skills"; do
-      [ -d "$cand" ] && SKILL_DIRS="$SKILL_DIRS $cand"
+                "$HOME/.agents/skills" "$HOME/.config/opencode/skill" "$HOME/.config/agents/skills"; do
+      [ -d "$cand" ] && SKILL_DIRS="${SKILL_DIRS:+$SKILL_DIRS$NL}$cand"
     done
   fi
-  if [ -z "${SKILL_DIRS# }" ]; then
+  if [ -z "$SKILL_DIRS" ]; then
     echo "· no detecté ningún directorio de skills: copia a mano"
     echo "    cp -r \"$SRC/skill\" <tu-harness>/skills/snapart"
   else
+    OLD_IFS=$IFS
+    IFS=$NL
     for d in $SKILL_DIRS; do
+      [ -n "$d" ] || continue
       mkdir -p "$d/snapart/scripts"
       cp "$SRC/skill/SKILL.md" "$d/snapart/SKILL.md"
       cp "$SRC/skill/scripts/snapart" "$d/snapart/scripts/snapart"
-      chmod 0755 "$d/snapart/scripts/snapart"
-      echo "✓ skill      $d/snapart/SKILL.md (+ scripts/snapart)"
+      cp "$SRC/skill/scripts/snapserve" "$d/snapart/scripts/snapserve"
+      chmod 0755 "$d/snapart/scripts/snapart" "$d/snapart/scripts/snapserve"
+      echo "✓ skill      $d/snapart/SKILL.md (+ scripts/snapart, scripts/snapserve)"
     done
+    IFS=$OLD_IFS
   fi
 fi
 

@@ -1,10 +1,21 @@
 #!/bin/sh
-# snapart runner — ejecuta el CLI real, esté donde esté.
+# snapart runner — ejecuta el CLI real y expone snapview (Go) si está disponible.
 #
-# Sirve para que el skill sea utilizable tal cual: si vive dentro del repo clonado
-# usa el CLI del repo; si sólo se copió la carpeta del skill, usa el que esté en PATH.
+# Sirve para que la skill sea autocontenida en cualquier harness: si vive dentro del
+# repo clonado usa el CLI y el visor Go del repo; si sólo se copió la carpeta skill/,
+# delega en los binarios del PATH (o un snapview junto a este script).
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+if [ -z "${SNAPART_SNAPVIEW:-}" ]; then
+    for sv in "$here/snapview" "$here/../../go/snapview"; do
+        if [ -f "$sv" ] && [ -x "$sv" ]; then
+            SNAPART_SNAPVIEW="$sv"
+            export SNAPART_SNAPVIEW
+            break
+        fi
+    done
+fi
 
 # -f y no sólo -x: un directorio llamado igual también es "ejecutable" y exec daría 126.
 # Ojo: NO incluir "$here/snapart", que es este mismo fichero -> bucle infinito.

@@ -7,10 +7,11 @@ Sin dependencias: un solo script Python (stdlib). Funciona en Linux, macOS y Win
 desde la terminal, desde CI o desde cualquier agente/harness que sepa ejecutar comandos.
 
 ```bash
-snapart create https://example.com/article     # 1 página  -> 1 HTML autocontenido
-snapart create https://docs.example.com --kind site --level 2
+snapart create https://example.com/article --depth 1   # 1 página + recursos
+snapart create https://example.com/ --depth 2          # página + navegación/menús (hasta 15 págs)
+snapart create https://docs.example.com --depth 3      # sitio completo (tope 150 MB por defecto)
 snapart ls
-snapart serve 2f9879                           # http://127.0.0.1:8790
+snapart serve 2f9879                                   # http://127.0.0.1:8790
 ```
 
 ## Instalación
@@ -55,11 +56,13 @@ completo. El `index.json` se reescribe igual, bajo `flock`.
 
 | comando | qué hace |
 |---|---|
-| `create <url> [--kind page\|site] [--level N] [--tag t] [--label s]` | captura y empaqueta |
+| `create <url> [--depth 1\|2\|3] [--max-pages N] [--max-mb M]` | captura por nivel (1=página, 2=menús, 3=completo) |
+| `create <url> [--kind page\|site] [--level N] [--tag t] [--label s]` | captura avanzada / manual |
 | `create <url> --from-dir <dir>` | empaqueta algo ya descargado (import) |
 | `ls [--url U] [--json] [--limit N]` | catálogo |
 | `show <ref>` | manifest completo |
 | `view <ref> [--port 0] [--open]` | servidor mínimo para mirar ya (arranque ~85 ms, 23 MB) |
+| `catalog [--port 8790] [--open]` | catálogo HTTP simple multi-artefacto (listado por fecha/tamaño) |
 | `serve <ref> [--port 8790] [--bind 0.0.0.0]` | servidor completo para exponer en red |
 | `open <ref> [--serve]` | extrae a un temporal y abre el navegador; el proceso muere |
 | `get <ref> <dir>` | extrae |
@@ -136,13 +139,14 @@ pedido, así que un sitio de 5,1 MB ocupa lo mismo que una página de 529 KB.
 | `open` (extrae y sale) | 0,22 s | 26 MB pico, después 0 | — |
 
 De los ~25 MB del modo Python, ~14 MB son el intérprete y ~6 MB la stdlib; el artefacto
-aporta 0. El visor en Go (`go/`) hace lo mismo con el mismo formato: si `snapview` está
-en el `PATH`, `snapart view` delega en él automáticamente (`--python` fuerza el de
-Python). Binario estático de 6,9 MB, sin dependencias.
+aporta 0. El servidor en Go (`go/`, binario `snapview`) sirve el mismo formato con HTTP/1.1
+keep-alive, `ETag`/`304` y `gzip` directo sin descomprimir el Deflate del ZIP: si `snapview`
+está en el `PATH` (o en `SNAPART_SNAPVIEW`), tanto `snapart view` como `snapart serve`
+delegan en él automáticamente (`--python` fuerza el servidor en Python). Binario estático
+de ~7 MB, sin dependencias.
 
 ## Límites
 
-- Un artefacto por proceso de servidor (no hay catálogo multi-artefacto todavía).
 - Compresión deflate (ZIP). Un archivo frío puede añadir zstd por fuera.
 - `--kind site` no ejecuta JavaScript: las SPA salen vacías (usar un crawler WARC).
 - Sin cifrado ni firma: lo que sale del host se puede leer tal cual.
@@ -169,8 +173,10 @@ snapart doctor && snapart selftest
 snapart/
 ├── snapart                  # el CLI completo (un fichero, stdlib, ejecutable)
 ├── skill/
-│   ├── SKILL.md             # skill portable (Claude Code, Codex, Hermes, opencode…)
-│   └── scripts/snapart      # runner que la skill invoca: busca el CLI en el repo o en PATH
+│   ├── SKILL.md             # skill portable unificada: captura + servido rápido
+│   └── scripts/
+│       ├── snapart          # runner del CLI (repo o PATH) + detecta snapview
+│       └── snapserve        # runner directo de servido rápido (Go snapview o Python)
 ├── go/                      # visor nativo (snapview): ~5 ms y ~10 MB
 │   ├── main.go
 │   └── README.md

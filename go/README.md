@@ -4,16 +4,23 @@ El mismo visor, en un binario estático: **mismo formato `.snap`, misma semánti
 rutas**, pero arranca en milisegundos y ocupa la mitad de memoria.
 
 ```
-snapview <id|prefijo|fichero.snap|url> [--port 0] [--bind 127.0.0.1] [--open] [--quiet]
+snapview <id|prefijo|fichero.snap|url> [--port 0] [--bind 127.0.0.1] [--serve] [--open] [--quiet]
 ```
 
 - Lee `manifest.json` del propio ZIP y sirve el miembro pedido sin extraerlo.
+- **Cero descompresión con `gzip`**: cuando el cliente envía `Accept-Encoding: gzip` y el
+  miembro está en Deflate, envuelve el stream crudo (`OpenRaw`) en cabecera+tráiler gzip
+  (18 B) sin descomprimir en CPU.
+- **`ETag` / `304 Not Modified`**: usa el `sha256` del `manifest.json` de cada fichero.
+- **`--serve`**: activa el modo servidor completo (listado HTML escapado en 404/raíz y log
+  de peticiones); usado automáticamente por `snapart serve` y `skill/scripts/snapserve`.
+- Cierre ordenado ante `SIGINT`/`SIGTERM`.
 - Respeta `SNAPSTORE`, `SNAPART_CONFIG` y `config.json` (`{"store": "…"}`), igual que el CLI
   en Python.
-- Resuelve referencias: id completo, prefijo, ruta a un `.snap` o la URL original.
+- Resuelve referencias: id completo, prefijo, ruta a un `.snap` o la URL original (con ruta).
 - Mismas reglas de ruta: exacta → `+"/index.html"` → `+.html` → la raíz cae a `entry` →
-  **404** con el listado de ficheros.
-- `/__snapart` devuelve el manifest en JSON.
+  **404** (HTML en `--serve`, texto plano por defecto).
+- `/__snapart`, `/__snapart/manifest.json` y `/manifest.json` devuelven el manifest en JSON.
 - `--open` lanza el navegador del sistema (xdg-open / open / rundll32).
 
 ## Compilar
@@ -31,8 +38,8 @@ misma arquitectura; para otra, compila allí.
 ## Por qué existe
 
 Las dos implementaciones son intercambiables por diseño: el formato es el contrato.
-`snapart view` delega en `snapview` si lo encuentra en el `PATH`, y si no usa el servidor
-en Python. `snapart view --python` fuerza el de Python.
+Tanto `snapart view` como `snapart serve` (y `skill/scripts/snapserve`) delegan en `snapview`
+si lo encuentran en el `PATH` o `SNAPART_SNAPVIEW`, y si no usan Python (`--python` fuerza Python).
 
 | | Go | Python |
 |---|---|---|

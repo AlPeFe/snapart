@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: selftest
+        run: python snapart selftest
+      - name: unit tests
+        run: python -m unittest discover -s tests -v
+
+  go-and-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.21"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: go vet & test
+        working-directory: go
+        run: |
+          go vet ./...
+          go test -v ./...
+      - name: build snapview and cross-check URL resolution + gzip + snapserve
+        run: |
+          (cd go && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/snapview" .)
+          mkdir -p "$RUNNER_TEMP/site"
+          python3 -c 'open("'"$RUNNER_TEMP"'/site/index.html", "w").write("<h1>" + "ok " * 200 + "</h1>")'
+          SNAPSTORE="$RUNNER_TEMP/store" python3 snapart create "https://example.com/guia/intro" --kind site --from-dir "$RUNNER_TEMP/site"
+          SNAPSTORE="$RUNNER_TEMP/store" SNAPART_SNAPVIEW="$RUNNER_TEMP/snapview" skill/scripts/snapserve "https://example.com/guia/intro" --port 18791 --quiet &
+          PID=$!
+          sleep 0.3
+          curl -sf --compressed -D "$RUNNER_TEMP/headers.txt" http://127.0.0.1:18791/ | grep -q "ok ok"
+          grep -qi "Content-Encoding: gzip" "$RUNNER_TEMP/headers.txt"
+          grep -qi "ETag:" "$RUNNER_TEMP/headers.txt"
+          curl -sf http://127.0.0.1:18791/__snapart/manifest.json | grep -q "example.com/guia/intro"
+          kill "$PID"

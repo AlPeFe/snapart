@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>snapart — catálogo</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 28px;
+    background: #0e0f13;
+    color: #e8eaf0;
+    font: 13.5px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+  a { color: #8b98ff; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #9aa3b5; }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .summary { color: #9aa3b5; font-family: ui-monospace, monospace; font-size: 12px; }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  input, select, button {
+    background: #171921;
+    color: #e8eaf0;
+    border: 1px solid #2b2f3d;
+    border-radius: 5px;
+    padding: 6px 10px;
+    font: inherit;
+    font-size: 13px;
+  }
+  input { flex: 1; min-width: 220px; max-width: 420px; }
+  input:focus, select:focus { outline: none; border-color: #8b98ff; }
+  button { cursor: pointer; }
+  button:hover { border-color: #505772; }
+
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid #232734;
+    border-radius: 6px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th {
+    text-align: left;
+    padding: 8px 10px;
+    background: #14161d;
+    color: #9aa3b5;
+    font-weight: 600;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    border-bottom: 1px solid #232734;
+    white-space: nowrap;
+  }
+  td {
+    padding: 8px 10px;
+    border-bottom: 1px solid #1b1e28;
+    vertical-align: top;
+  }
+  tr:last-child td { border-bottom: 0; }
+  tr:hover td { background: #141720; }
+  .num { text-align: right; white-space: nowrap; font-family: ui-monospace, monospace; font-size: 12px; }
+  .muted { color: #7e879b; font-size: 12px; }
+  .url-cell { max-width: 460px; word-break: break-all; }
+  .label { font-weight: 600; color: #f0f2f8; margin-right: 6px; }
+  .tags { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .tag {
+    font-size: 11px;
+    color: #b4bdd4;
+    background: #1c202c;
+    border: 1px solid #2c3142;
+    border-radius: 4px;
+    padding: 0 5px;
+  }
+  .actions { white-space: nowrap; font-size: 12px; }
+  .actions a { margin-right: 8px; }
+  .empty { padding: 32px; text-align: center; color: #7e879b; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>snapart — catálogo</h1>
+    <div class="summary" id="summary">Cargando…</div>
+  </header>
+
+  <div class="controls">
+    <input id="q" type="search" placeholder="Filtrar por URL, label, ID o tag…">
+    <select id="sort" aria-label="Ordenar por">
+      <option value="created">Fecha (recientes)</option>
+      <option value="size">Tamaño (.snap)</option>
+      <option value="files">Ficheros</option>
+      <option value="url">URL (A–Z)</option>
+    </select>
+    <button id="reload" type="button">Recargar</button>
+  </div>
+
+  <div class="table-wrap">
+    <table id="catalog-table">
+      <thead>
+        <tr>
+          <th>Fecha</th>
+          <th>Artefacto / URL</th>
+          <th>Tipo</th>
+          <th class="num">Ficheros</th>
+          <th class="num">Comprimido</th>
+          <th class="num">Original</th>
+          <th>ID</th>
+          <th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody id="rows">
+        <tr><td colspan="8" class="empty">Cargando…</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+<script>
+(() => {
+  let artifacts = [];
+  const $ = (id) => document.getElementById(id);
+
+  function human(bytes) {
+    let n = Number(bytes || 0);
+    for (const u of ["B", "KB", "MB", "GB", "TB"]) {
+      if (Math.abs(n) < 1024 || u === "TB") {
+        return u === "B" ? `${n.toFixed(0)} ${u}` : `${n.toFixed(1)} ${u}`;
+      }
+      n /= 1024;
+    }
+    return `${n.toFixed(1)} TB`;
+  }
+
+  function entryHref(a) {
+    const e = (a.entry || "").replace(/^\/+/, "");
+    return e ? `/a/${a.id}/${encodeURI(e)}` : `/a/${a.id}/`;
+  }
+
+  function render() {
+    const q = $("q").value.trim().toLowerCase();
+    const sort = $("sort").value;
+    const list = artifacts.filter((a) => {
+      if (!q) return true;
+      return [a.id, a.url, a.label, a.kind, ...(a.tags || [])].join(" ").toLowerCase().includes(q);
+    });
+    list.sort((a, b) => {
+      if (sort === "size") return (b.packed_bytes || 0) - (a.packed_bytes || 0);
+      if (sort === "files") return (b.files_count || 0) - (a.files_count || 0);
+      if (sort === "url") return String(a.url || "").localeCompare(String(b.url || ""));
+      return String(b.created || "").localeCompare(String(a.created || ""));
+    });
+
+    const tbody = $("rows");
+    tbody.innerHTML = "";
+    if (!list.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty">Sin artefactos</td></tr>`;
+      return;
+    }
+
+    for (const a of list) {
+      const tr = document.createElement("tr");
+      const href = entryHref(a);
+
+      const tdDate = document.createElement("td");
+      tdDate.className = "muted";
+      tdDate.style.whiteSpace = "nowrap";
+      tdDate.textContent = String(a.created || "").slice(0, 16).replace("T", " ");
+      tr.appendChild(tdDate);
+
+      const tdUrl = document.createElement("td");
+      tdUrl.className = "url-cell";
+      if (a.label) {
+        const lbl = document.createElement("span");
+        lbl.className = "label";
+        lbl.textContent = a.label;
+        tdUrl.appendChild(lbl);
+      }
+      const link = document.createElement("a");
+      link.href = href;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = a.url || "local";
+      tdUrl.appendChild(link);
+      const tags = [...(a.depth ? [`nivel ${a.depth}`] : []), ...(a.tags || [])];
+      if (tags.length) {
+        const div = document.createElement("div");
+        div.className = "tags";
+        for (const t of tags) {
+          const sp = document.createElement("span");
+          sp.className = "tag";
+          sp.textContent = t;
+          div.appendChild(sp);
+        }
+        tdUrl.appendChild(div);
+      }
+      tr.appendChild(tdUrl);
+
+      const tdKind = document.createElement("td");
+      tdKind.textContent = a.kind || "-";
+      tr.appendChild(tdKind);
+
+      const tdFiles = document.createElement("td");
+      tdFiles.className = "num";
+      tdFiles.textContent = String(a.files_count || 0);
+      tr.appendChild(tdFiles);
+
+      const tdPacked = document.createElement("td");
+      tdPacked.className = "num";
+      tdPacked.textContent = human(a.packed_bytes);
+      tr.appendChild(tdPacked);
+
+      const tdRaw = document.createElement("td");
+      tdRaw.className = "num muted";
+      tdRaw.textContent = human(a.total_bytes);
+      tr.appendChild(tdRaw);
+
+      const tdId = document.createElement("td");
+      const code = document.createElement("code");
+      code.textContent = (a.id || "").slice(0, 12);
+      tdId.appendChild(code);
+      tr.appendChild(tdId);
+
+      const tdAct = document.createElement("td");
+      tdAct.className = "actions";
+      for (const [text, url, blank] of [
+        ["abrir", href, true],
+        ["manifest", `/a/${a.id}/__snapart`, true],
+        [".snap", `/download/${a.id}.snap`, false],
+      ]) {
+        const el = document.createElement("a");
+        el.href = url;
+        el.textContent = text;
+        if (blank) { el.target = "_blank"; el.rel = "noopener"; }
+        tdAct.appendChild(el);
+      }
+      tr.appendChild(tdAct);
+
+      tbody.appendChild(tr);
+    }
+  }
+
+  async function load() {
+    try {
+      const r = await fetch("/__snapart/catalog.json", { cache: "no-store" });
+      const d = await r.json();
+      artifacts = d.artifacts || [];
+      $("summary").textContent =
+        `${d.count || artifacts.length} artefactos · ${human(d.total_packed_bytes)} en disco (${human(d.total_raw_bytes)} sin comprimir) · ${d.store || ""}`;
+      render();
+    } catch (e) {
+      $("summary").textContent = `Error: ${e}`;
+    }
+  }
+
+  $("q").oninput = render;
+  $("sort").onchange = render;
+  $("reload").onclick = load;
+  load();
+})();
+</script>
+</body>
+</html>

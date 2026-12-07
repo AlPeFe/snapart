@@ -1,0 +1,70 @@
+#!/bin/sh
+# snapserve — servidor HTTP rápido para artefactos .snap (Go snapview + fallback Python).
+#
+# Ejecuta el binario estático `snapview` en Go directamente (~5 ms, ~10 MB RSS, gzip sin
+# descompresión y ETag/304) si está disponible; si se pasa --python o no hay binario Go,
+# cae automáticamente a `scripts/snapart serve`.
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+use_python=0
+is_catalog=0
+for arg in "$@"; do
+    case "$arg" in
+        --python)  use_python=1 ;;
+        --catalog) is_catalog=1 ;;
+    esac
+done
+
+if [ "$use_python" = 0 ]; then
+    sv="${SNAPART_SNAPVIEW:-}"
+    if [ -z "$sv" ] || [ ! -f "$sv" ] || [ ! -x "$sv" ]; then
+        sv=""
+        for cand in "$here/snapview" "$here/../../go/snapview"; do
+            if [ -f "$cand" ] && [ -x "$cand" ]; then
+                sv="$cand"
+                break
+            fi
+        done
+    fi
+    if [ -z "$sv" ] && command -v snapview >/dev/null 2>&1; then
+        sv=$(command -v snapview)
+    fi
+    if [ -n "$sv" ]; then
+        # Puerto por defecto 8790 para igualar `snapart serve` / `catalog`, salvo que se indique otro.
+        has_port=0
+        for arg in "$@"; do
+            case "$arg" in
+                --port|-port|--port=*|-port=*) has_port=1; break ;;
+            esac
+        done
+        if [ "$is_catalog" = 1 ]; then
+            if [ "$has_port" = 1 ]; then
+                exec "$sv" "$@"
+            else
+                exec "$sv" --port 8790 "$@"
+            fi
+        elif [ "$has_port" = 1 ]; then
+            exec "$sv" --serve "$@"
+        else
+            exec "$sv" --serve --port 8790 "$@"
+        fi
+    fi
+fi
+
+if [ "$is_catalog" = 1 ]; then
+    # quitar --catalog preservando espacios/caracteres especiales en "$@"
+    n=$#
+    i=0
+    while [ "$i" -lt "$n" ]; do
+        arg=$1
+        shift
+        if [ "$arg" != "--catalog" ]; then
+            set -- "$@" "$arg"
+        fi
+        i=$((i + 1))
+    done
+    exec "$here/snapart" catalog "$@"
+fi
+
+exec "$here/snapart" serve "$@"
