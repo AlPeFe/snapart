@@ -62,7 +62,7 @@ completo. El `index.json` se reescribe igual, bajo `flock`.
 | `ls [--url U] [--json] [--limit N]` | catálogo |
 | `show <ref>` | manifest completo |
 | `view <ref> [--port 0] [--open]` | servidor mínimo para mirar ya (arranque ~85 ms, 23 MB) |
-| `catalog [--port 8790] [--open]` | catálogo visual multi-artefacto (selector de orbes Frutiger Aero) |
+| `catalog [--port 8790] [--open]` | catálogo HTTP simple multi-artefacto (listado por fecha/tamaño) |
 | `serve <ref> [--port 8790] [--bind 0.0.0.0]` | servidor completo para exponer en red |
 | `open <ref> [--serve]` | extrae a un temporal y abre el navegador; el proceso muere |
 | `get <ref> <dir>` | extrae |

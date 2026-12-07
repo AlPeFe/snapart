@@ -3,1610 +3,276 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SnapArt Artifact Explorer</title>
+<title>snapart — catálogo</title>
 <style>
   * { box-sizing: border-box; }
-
-  html, body {
-    margin: 0;
-    padding: 0;
-    min-height: 100%;
-    font-family: Tahoma, "MS Sans Serif", Verdana, Arial, sans-serif;
-    font-size: 11px;
-    color: #000000;
-    user-select: none;
-    overflow-x: hidden;
-  }
-
-  /* Fondo escritorio clásico Windows Vista / Aero rudimentario (sin blurs modernos) */
   body {
-    background:
-      repeating-linear-gradient(
-        0deg,
-        rgba(255,255,255,0.03) 0px,
-        rgba(255,255,255,0.03) 1px,
-        transparent 1px,
-        transparent 3px
-      ),
-      radial-gradient(ellipse 95% 55% at 22% 14%, #2cc4e8 0%, transparent 56%),
-      radial-gradient(ellipse 85% 48% at 78% 82%, #44d43b 0%, transparent 58%),
-      linear-gradient(180deg, #07326e 0%, #0d62b5 42%, #1790b8 72%, #156b48 100%);
-    background-attachment: fixed;
-    padding: 10px 10px 44px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
+    margin: 0;
+    padding: 24px 28px;
+    background: #0e0f13;
+    color: #e8eaf0;
+    font: 13.5px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif;
   }
+  a { color: #8b98ff; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #9aa3b5; }
 
-  /* Burbujas y franjas animadas de escritorio */
-  .bg-anim {
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    z-index: 0;
-    overflow: hidden;
-  }
-  .bg-ribbon {
-    position: absolute;
-    left: -30%;
-    width: 160%;
-    height: 110px;
-    opacity: 0.22;
-    background: linear-gradient(90deg, transparent, #62f4ff 35%, #84ff5a 65%, transparent);
-    animation: ribbonSlide 14s ease-in-out infinite alternate;
-  }
-  .bg-ribbon.r1 { top: 14%; transform: rotate(-6deg); }
-  .bg-ribbon.r2 { top: 52%; transform: rotate(5deg); animation-duration: 19s; animation-direction: alternate-reverse; }
-
-  @keyframes ribbonSlide {
-    0%   { transform: translateX(-7%) rotate(-5deg); }
-    100% { transform: translateX(7%) rotate(4deg); }
-  }
-
-  .bg-bubble {
-    position: absolute;
-    border-radius: 50%;
-    border: 1px solid rgba(255,255,255,0.65);
-    background: radial-gradient(circle at 30% 25%, #ffffff 0%, rgba(160,235,255,0.28) 45%, rgba(255,255,255,0.08) 85%);
-    animation: bubbleUp linear infinite;
-  }
-  .bb1 { width: 42px; height: 42px; left: 3%;  bottom: -50px; animation-duration: 15s; animation-delay: -2s; }
-  .bb2 { width: 24px; height: 24px; left: 11%; bottom: -30px; animation-duration: 11s; animation-delay: -6s; }
-  .bb3 { width: 58px; height: 58px; right: 4%; bottom: -70px; animation-duration: 19s; animation-delay: -9s; }
-  .bb4 { width: 30px; height: 30px; right: 13%; bottom: -40px; animation-duration: 13s; animation-delay: -4s; }
-
-  @keyframes bubbleUp {
-    0%   { transform: translateY(0); opacity: 0; }
-    10%  { opacity: 0.75; }
-    90%  { opacity: 0.7; }
-    100% { transform: translateY(-112vh); opacity: 0; }
-  }
-
-  /* Ventana Windows Vista Basic / Clásica: marco sólido azul con biseles duros 2px */
-  .win-frame {
-    position: relative;
-    z-index: 2;
-    width: 100%;
-    max-width: 1060px;
-    background: linear-gradient(180deg, #b8d3ee 0%, #99bde2 32px, #a9c7e6 100%);
-    border-top: 2px solid #eef6ff;
-    border-left: 2px solid #eef6ff;
-    border-right: 2px solid #2b4c73;
-    border-bottom: 2px solid #2b4c73;
-    outline: 1px solid #0e2440;
-    padding: 3px 5px 5px 5px;
-    box-shadow: 4px 5px 0 rgba(0, 18, 44, 0.45);
-  }
-
-  /* Barra de título Vista Basic con corte duro al 50% */
-  .titlebar {
-    height: 24px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 3px 0 5px;
-    margin-bottom: 3px;
-    background: linear-gradient(180deg, #74a9dd 0%, #3d7dc1 48%, #215ea8 50%, #3d85d1 100%);
-    border: 1px solid #1a457c;
-    color: #ffffff;
-    font-weight: 700;
-    font-size: 11.5px;
-    text-shadow: 1px 1px 0 #0b264d;
-  }
-  .title-left {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-  }
-  .orb-ico {
-    display: inline-block;
-    width: 15px;
-    height: 15px;
-    border-radius: 50%;
-    background: radial-gradient(circle at 30% 25%, #fff 0%, #86f2ff 30%, #1078d8 65%, #062f6b 100%);
-    border: 1px solid #ffffff;
-    flex: 0 0 auto;
-  }
-  .cap-group {
-    display: flex;
-    gap: 2px;
-  }
-  .cap-btn {
-    width: 21px;
-    height: 17px;
-    border-top: 1px solid #ffffff;
-    border-left: 1px solid #ffffff;
-    border-right: 1px solid #243b55;
-    border-bottom: 1px solid #243b55;
-    background: linear-gradient(180deg, #f3f7fc 0%, #cadbf0 49%, #abc5e4 50%, #d2e2f4 100%);
-    color: #0e2440;
-    font-family: Tahoma, sans-serif;
-    font-size: 10px;
-    font-weight: 700;
-    display: grid;
-    place-items: center;
-    cursor: default;
-  }
-  .cap-btn.close {
-    width: 30px;
-    background: linear-gradient(180deg, #f6a49b 0%, #d95244 49%, #b42014 50%, #dd5c4e 100%);
-    color: #ffffff;
-    border-right-color: #5c0c06;
-    border-bottom-color: #5c0c06;
-  }
-
-  /* Interior de ventana gris/azul clásico Windows (#ece9d8 / #eef3fa) */
-  .win-body {
-    background: #ece9d8;
-    border-top: 1px solid #7f9db9;
-    border-left: 1px solid #7f9db9;
-    border-right: 1px solid #ffffff;
-    border-bottom: 1px solid #ffffff;
-  }
-
-  /* Barra de menús clásica Microsoft (Archivo, Ver, Herramientas, Ayuda) */
-  .menubar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 2px 6px;
-    background: linear-gradient(180deg, #f6f8fc 0%, #dce4f0 100%);
-    border-bottom: 1px solid #9db0c7;
-  }
-  .menu-row { display: flex; gap: 2px; flex-wrap: wrap; }
-  .mbtn {
-    padding: 2px 7px;
-    border: 1px solid transparent;
-    background: transparent;
-    font-family: Tahoma, sans-serif;
-    font-size: 11px;
-    color: #000;
-    cursor: pointer;
-  }
-  .mbtn:hover, .mbtn.active {
-    background: #316ac5;
-    color: #fff;
-    border-color: #1f4f9c;
-  }
-
-  /* Barra de herramientas rudimentaria con botones 3D outset */
-  .toolbar {
+  header {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    padding: 5px 6px;
-    background: linear-gradient(180deg, #f7f9fc 0%, #e1e8f2 49%, #cfd9e8 50%, #e6edf6 100%);
-    border-bottom: 1px solid #8fa4bd;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 16px;
   }
+  h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .summary { color: #9aa3b5; font-family: ui-monospace, monospace; font-size: 12px; }
 
-  .btn3d {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 3px 9px;
-    background: linear-gradient(180deg, #ffffff 0%, #ebeef3 48%, #d6dde7 50%, #e6ebf2 100%);
-    border-top: 2px solid #ffffff;
-    border-left: 2px solid #ffffff;
-    border-right: 2px solid #6b7c93;
-    border-bottom: 2px solid #6b7c93;
-    color: #000000;
-    font-family: Tahoma, sans-serif;
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
-    text-decoration: none;
-  }
-  .btn3d:hover {
-    background: linear-gradient(180deg, #ffffff 0%, #dcf0ff 48%, #b3dcff 50%, #d8efff 100%);
-    border-right-color: #2b649c;
-    border-bottom-color: #2b649c;
-  }
-  .btn3d:active, .btn3d.active {
-    border-top: 2px solid #596c85;
-    border-left: 2px solid #596c85;
-    border-right: 2px solid #ffffff;
-    border-bottom: 2px solid #ffffff;
-    background: linear-gradient(180deg, #c6dff7 0%, #a5ccf2 100%);
-    padding: 4px 8px 2px 10px;
-  }
-  .btn3d.vista-green {
-    background: linear-gradient(180deg, #bff99d 0%, #5fd332 48%, #2fa70d 50%, #5fd634 100%);
-    border-top-color: #e4ffd4;
-    border-left-color: #e4ffd4;
-    border-right-color: #195d06;
-    border-bottom-color: #195d06;
-    color: #ffffff;
-    text-shadow: 1px 1px 0 #134a04;
-  }
-  .btn3d.vista-green:hover { filter: brightness(1.08); }
-  .btn3d:focus-visible { outline: 1px dotted #000; outline-offset: -4px; }
-
-  .tb-sep {
-    width: 2px;
-    height: 20px;
-    border-left: 1px solid #8a9bb0;
-    border-right: 1px solid #ffffff;
-    margin: 0 2px;
-  }
-
-  /* Barra de dirección hundida estilo IE6 / Vista Basic */
-  .addr-strip {
+  .controls {
     display: flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 6px;
-    background: #e3eaf3;
-    border-bottom: 1px solid #8fa4bd;
-  }
-  .addr-label { font-weight: 700; color: #1b3b60; }
-  .addr-input {
-    flex: 1;
-    height: 22px;
-    padding: 2px 6px;
-    background: #ffffff;
-    border-top: 2px solid #7f9db9;
-    border-left: 2px solid #7f9db9;
-    border-right: 2px solid #ffffff;
-    border-bottom: 2px solid #ffffff;
-    font-family: "Lucida Console", Consolas, monospace;
-    font-size: 11px;
-    color: #0b2e59;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    line-height: 15px;
-  }
-  .search-input {
-    width: 185px;
-    height: 22px;
-    padding: 2px 6px;
-    background: #ffffff;
-    border-top: 2px solid #7f9db9;
-    border-left: 2px solid #7f9db9;
-    border-right: 2px solid #ffffff;
-    border-bottom: 2px solid #ffffff;
-    font-family: Tahoma, sans-serif;
-    font-size: 11px;
-    color: #000;
-    outline: none;
-  }
-  .win-select {
-    height: 22px;
-    border: 1px solid #7f9db9;
-    background: #ffffff;
-    font-family: Tahoma, sans-serif;
-    font-size: 11px;
-  }
-
-  /* Zona principal dividida: árbol clásico izquierda + escenario hundido de bolas */
-  .main-split {
-    display: grid;
-    grid-template-columns: 175px minmax(0, 1fr);
-    gap: 5px;
-    padding: 5px;
-    background: #dfe7f1;
-  }
-
-  .sidebar {
-    background: #ffffff;
-    border-top: 2px solid #7f9db9;
-    border-left: 2px solid #7f9db9;
-    border-right: 2px solid #ffffff;
-    border-bottom: 2px solid #ffffff;
-    padding: 5px;
-    display: flex;
-    flex-direction: column;
+    flex-wrap: wrap;
     gap: 8px;
+    margin-bottom: 14px;
   }
-  .sb-hdr {
-    padding: 3px 5px;
-    background: linear-gradient(180deg, #5d97d1 0%, #2a66ad 100%);
-    color: #fff;
-    font-weight: 700;
-    font-size: 11px;
-    border: 1px solid #1b4a85;
-  }
-  .sb-item {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    width: 100%;
-    padding: 3px 5px;
-    border: 1px solid transparent;
-    background: transparent;
-    font-family: Tahoma, sans-serif;
-    font-size: 11px;
-    color: #000;
-    cursor: pointer;
-    text-align: left;
-  }
-  .sb-item:hover { background: #e5f1ff; border-color: #9bc4ee; }
-  .sb-item.active { background: #316ac5; color: #ffffff; font-weight: 700; }
-  .sb-item.active .sb-n { color: #d6ecff; }
-  .sb-n { font-family: "Lucida Console", monospace; font-size: 10px; color: #4c647d; }
-
-  /* Escenario hundido (2px inset) de los orbes 3D animados */
-  .stage-box {
-    position: relative;
-    min-height: 315px;
-    border-top: 2px solid #597491;
-    border-left: 2px solid #597491;
-    border-right: 2px solid #ffffff;
-    border-bottom: 2px solid #ffffff;
-    background:
-      radial-gradient(ellipse 75% 45% at 50% 15%, rgba(255,255,255,0.95) 0%, rgba(160,224,255,0.45) 55%, transparent 100%),
-      linear-gradient(180deg, #64baf4 0%, #9fdcff 58%, #4798dc 65%, #d6f3ff 66%, #88c9f2 100%);
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-  }
-
-  /* Rejilla de perspectiva animada en el suelo (muy 90s-2000s) */
-  .retro-grid {
-    position: absolute;
-    left: -20%; right: -20%; top: 66%; bottom: -20px;
-    background-image:
-      linear-gradient(rgba(255,255,255,0.65) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(255,255,255,0.45) 1px, transparent 1px);
-    background-size: 100% 16px, 38px 100%;
-    transform: perspective(160px) rotateX(45deg);
-    transform-origin: top center;
-    animation: gridScroll 3.2s linear infinite;
-    pointer-events: none;
-  }
-  @keyframes gridScroll {
-    from { background-position: 0 0, 0 0; }
-    to   { background-position: 0 16px, 0 0; }
-  }
-
-  .horizon-line {
-    position: absolute;
-    left: 0; right: 0; top: 66%;
-    height: 2px;
-    background: #ffffff;
-    box-shadow: 0 0 8px #ffffff;
-    pointer-events: none;
-  }
-
-  .stage-top {
-    position: relative;
-    z-index: 3;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 5px 8px;
-    background: linear-gradient(180deg, rgba(255,255,255,0.75), rgba(215,240,255,0.45));
-    border-bottom: 1px solid #7eb0db;
-    color: #0b2f57;
-    font-weight: 700;
-  }
-
-  /* Carrusel interactivo de bolas */
-  .orb-carousel-wrap {
-    position: relative;
-    flex: 1;
-    min-height: 264px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .stage-arrow {
-    position: absolute;
-    top: 46%;
-    transform: translateY(-50%);
-    z-index: 30;
-    padding: 6px 9px;
-    border-top: 2px solid #ffffff;
-    border-left: 2px solid #ffffff;
-    border-right: 2px solid #2b4e78;
-    border-bottom: 2px solid #2b4e78;
-    background: linear-gradient(180deg, #ffffff 0%, #c6e5ff 49%, #78beff 50%, #b5dfff 100%);
-    color: #082950;
-    font-weight: 700;
+  input, select, button {
+    background: #171921;
+    color: #e8eaf0;
+    border: 1px solid #2b2f3d;
+    border-radius: 5px;
+    padding: 6px 10px;
+    font: inherit;
     font-size: 13px;
-    cursor: pointer;
   }
-  .stage-arrow:hover { filter: brightness(1.08); }
-  .stage-arrow:active {
-    border-top: 2px solid #2b4e78;
-    border-left: 2px solid #2b4e78;
-    border-right: 2px solid #ffffff;
-    border-bottom: 2px solid #ffffff;
-  }
-  .stage-arrow.prev { left: 6px; }
-  .stage-arrow.next { right: 6px; }
+  input { flex: 1; min-width: 220px; max-width: 420px; }
+  input:focus, select:focus { outline: none; border-color: #8b98ff; }
+  button { cursor: pointer; }
+  button:hover { border-color: #505772; }
 
-  .orb-track { position: relative; width: 100%; height: 256px; }
-
-  .orb-slot {
-    position: absolute;
-    left: 50%;
-    top: 47%;
-    transition: transform 0.36s cubic-bezier(.25, 1.25, .4, 1), opacity 0.25s;
-    cursor: pointer;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-  }
-
-  .orb-bob {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    animation: bobIdle 2.8s ease-in-out infinite;
-  }
-  .orb-slot.selected .orb-bob {
-    animation: bobActive 1.9s ease-in-out infinite;
-  }
-  @keyframes bobIdle {
-    0%, 100% { transform: translateY(0px); }
-    50%      { transform: translateY(-7px); }
-  }
-  @keyframes bobActive {
-    0%, 100% { transform: translateY(-2px) scale(1); }
-    50%      { transform: translateY(-14px) scale(1.03); }
-  }
-
-  /* Aro orbital pixel-retro alrededor de la bola activa */
-  .orb-halo {
-    position: absolute;
-    top: -10px;
-    left: 50%;
-    width: 144px;
-    height: 144px;
-    margin-left: -72px;
-    border-radius: 50%;
-    border: 3px dotted #ffffff;
-    box-shadow: 0 0 18px #6ef0ff;
-    opacity: 0;
-    pointer-events: none;
-  }
-  .orb-slot.selected .orb-halo {
-    opacity: 1;
-    animation: spinHalo 7s linear infinite;
-  }
-  @keyframes spinHalo {
-    from { transform: rotate(0deg); }
-    to   { transform: rotate(360deg); }
-  }
-
-  /* Bola Frutiger Aero / Web 2000 glossy dura */
-  .orb {
-    position: relative;
-    width: 124px;
-    height: 124px;
-    border-radius: 50%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    border: 2px solid #ffffff;
-    box-shadow:
-      inset 0 8px 14px rgba(255,255,255,0.68),
-      inset 0 -16px 22px rgba(0, 22, 62, 0.56),
-      0 10px 14px rgba(6, 38, 82, 0.48),
-      0 0 0 1px #17497e;
-  }
-  .orb-slot.selected .orb {
-    box-shadow:
-      inset 0 10px 16px rgba(255,255,255,0.8),
-      inset 0 -16px 24px rgba(0, 26, 72, 0.5),
-      0 0 22px #78f2ff,
-      0 14px 20px rgba(6, 38, 82, 0.55),
-      0 0 0 2px #0e4a8c;
-  }
-
-  .orb-thumb {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    opacity: 0.72;
-  }
-  .orb-tint {
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    mix-blend-mode: hard-light;
-    opacity: 0.55;
-  }
-
-  /* Reflejo superior duro estilo botón Aqua 2004 */
-  .orb::before {
-    content: "";
-    position: absolute;
-    left: 10%; right: 10%; top: 3%; height: 46%;
-    border-radius: 50% 50% 40% 40% / 58% 58% 35% 35%;
-    background: linear-gradient(180deg, rgba(255,255,255,0.98) 0%, rgba(255,255,255,0.62) 55%, rgba(255,255,255,0.12) 100%);
-    z-index: 4;
-    pointer-events: none;
-  }
-
-  /* Destello diagonal animado */
-  .orb-glint {
-    position: absolute;
-    inset: -35%;
-    background: linear-gradient(120deg, transparent 42%, rgba(255,255,255,0.85) 50%, transparent 58%);
-    transform: translateX(-120%);
-    z-index: 5;
-    pointer-events: none;
-  }
-  .orb-slot.selected .orb-glint { animation: glintRun 3s linear infinite; }
-  @keyframes glintRun {
-    0%   { transform: translateX(-120%); }
-    30%, 100% { transform: translateX(120%); }
-  }
-
-  .orb::after {
-    content: "";
-    position: absolute;
-    left: 20%; right: 20%; bottom: 5%; height: 20%;
-    border-radius: 50%;
-    background: radial-gradient(ellipse at center, rgba(210, 255, 255, 0.95), transparent 75%);
-    z-index: 4;
-    pointer-events: none;
-  }
-
-  .orb-code {
-    position: relative;
-    z-index: 3;
-    font-size: 24px;
-    font-weight: 700;
-    color: #fff;
-    background: rgba(0, 28, 66, 0.55);
-    border: 1px solid rgba(255,255,255,0.75);
-    padding: 2px 8px;
-    text-shadow: 1px 1px 0 #001433;
-  }
-  .orb-kb {
-    position: absolute;
-    bottom: 10px;
-    z-index: 6;
-    font-family: "Lucida Console", monospace;
-    font-size: 10px;
-    font-weight: 700;
-    color: #ffffb5;
-    background: #082a54;
-    border: 1px solid #ffffff;
-    padding: 1px 5px;
-  }
-
-  .orb-shadow {
-    width: 90px;
-    height: 15px;
-    margin-top: 6px;
-    border-radius: 50%;
-    background: radial-gradient(ellipse at center, rgba(5, 36, 78, 0.55), transparent 72%);
-    animation: shadowPulse 2.8s ease-in-out infinite;
-  }
-  .orb-slot.selected .orb-shadow { animation: shadowPulseActive 1.9s ease-in-out infinite; }
-  @keyframes shadowPulse {
-    0%, 100% { transform: scale(1); opacity: 0.55; }
-    50%      { transform: scale(0.86); opacity: 0.35; }
-  }
-  @keyframes shadowPulseActive {
-    0%, 100% { transform: scale(1.04); opacity: 0.65; }
-    50%      { transform: scale(0.8); opacity: 0.35; }
-  }
-
-  .orb-label {
-    margin-top: 3px;
-    max-width: 154px;
-    padding: 1px 5px;
-    background: rgba(255,255,255,0.85);
-    border: 1px solid #5985b3;
-    font-size: 11px;
-    font-weight: 700;
-    color: #08274a;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .orb-slot.selected .orb-label {
-    background: #316ac5;
-    color: #ffffff;
-    border-color: #163e80;
-  }
-
-  /* Cuadrícula y lista clásica */
-  .orb-grid {
-    position: relative;
-    z-index: 2;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-    gap: 8px;
-    padding: 8px;
-    max-height: 274px;
-    overflow: auto;
-  }
-  .orb-tile {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: 8px 5px;
-    background: #eef5fc;
-    border-top: 2px solid #ffffff;
-    border-left: 2px solid #ffffff;
-    border-right: 2px solid #6b89ab;
-    border-bottom: 2px solid #6b89ab;
-    cursor: pointer;
-  }
-  .orb-tile.selected {
-    background: #cce4ff;
-    border-top-color: #2f65a3;
-    border-left-color: #2f65a3;
-    border-right-color: #ffffff;
-    border-bottom-color: #ffffff;
-  }
-  .orb-tile .orb { width: 82px; height: 82px; }
-  .orb-tile .orb-code { font-size: 18px; }
-
-  .details-wrap {
-    position: relative;
-    z-index: 2;
-    max-height: 274px;
-    overflow: auto;
-    background: #ffffff;
-  }
-  table.classic-tbl {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 11px;
-  }
-  table.classic-tbl th {
-    position: sticky;
-    top: 0;
-    text-align: left;
-    padding: 3px 6px;
-    background: linear-gradient(180deg, #ffffff 0%, #e4e8ee 49%, #cfd6df 50%, #e4e8ee 100%);
-    border-right: 1px solid #8a99ad;
-    border-bottom: 1px solid #8a99ad;
-    font-weight: 700;
-  }
-  table.classic-tbl td {
-    padding: 3px 6px;
-    border-bottom: 1px solid #e6ebf2;
-    white-space: nowrap;
-  }
-  table.classic-tbl tr { cursor: pointer; }
-  table.classic-tbl tr:hover { background: #e8f3ff; }
-  table.classic-tbl tr.selected { background: #316ac5; color: #ffffff; }
-
-  /* Panel inferior tipo Propiedades de Windows con <fieldset> clásicos */
-  .props-area {
-    display: grid;
-    grid-template-columns: 1.35fr 1fr;
-    gap: 8px;
-    padding: 6px;
-    background: #ece9d8;
-    border-top: 1px solid #96a8bc;
-  }
-  fieldset.win-group {
-    margin: 0;
-    padding: 6px 8px 8px;
-    border: 2px groove #ffffff;
-    background: #f3f1e6;
-  }
-  fieldset.win-group legend {
-    font-weight: 700;
-    color: #003399;
-    padding: 0 4px;
-  }
-
-  .prop-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 11px;
-  }
-  .prop-table td { padding: 2px 4px; vertical-align: top; }
-  .prop-table td.k { width: 82px; font-weight: 700; color: #364a61; }
-  .prop-table td.v { font-family: "Lucida Console", monospace; color: #000; word-break: break-all; user-select: text; }
-
-  /* Barra de progreso segmentada en bloques verdes clásicos (Win2000/XP/Vista) */
-  .seg-bar-wrap { margin-top: 6px; }
-  .seg-bar-hdr { display: flex; justify-content: space-between; font-size: 10.5px; margin-bottom: 2px; color: #203b59; }
-  .seg-bar {
-    height: 16px;
-    padding: 2px;
-    background: #ffffff;
-    border-top: 2px solid #7f9db9;
-    border-left: 2px solid #7f9db9;
-    border-right: 2px solid #ffffff;
-    border-bottom: 2px solid #ffffff;
-    overflow: hidden;
-  }
-  .seg-fill {
-    position: relative;
-    height: 100%;
-    background:
-      repeating-linear-gradient(
-        90deg,
-        #32c91e 0px, #32c91e 8px,
-        #ffffff 8px, #ffffff 10px
-      );
-    box-shadow: inset 0 4px 0 rgba(255,255,255,0.45), inset 0 -3px 0 rgba(0,95,0,0.4);
-    transition: width 0.3s steps(12);
-    overflow: hidden;
-  }
-  .seg-fill::after {
-    content: "";
-    position: absolute;
-    top: 0; bottom: 0; width: 42px;
-    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.8), transparent);
-    animation: segPulse 1.8s linear infinite;
-  }
-  @keyframes segPulse {
-    from { left: -45px; }
-    to   { left: 115%; }
-  }
-
-  .action-row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
-  .tag-chip {
-    display: inline-block;
-    padding: 1px 5px;
-    background: #ffffd9;
-    border: 1px solid #999966;
-    font-size: 10px;
-    color: #333300;
-  }
-  .dos-cmd {
-    margin-top: 6px;
-    padding: 4px 6px;
-    background: #000000;
-    color: #00ff66;
-    border-top: 2px solid #555;
-    border-left: 2px solid #555;
-    border-right: 2px solid #fff;
-    border-bottom: 2px solid #fff;
-    font-family: "Lucida Console", monospace;
-    font-size: 10.5px;
-    user-select: text;
+  .table-wrap {
     overflow-x: auto;
+    border: 1px solid #232734;
+    border-radius: 6px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th {
+    text-align: left;
+    padding: 8px 10px;
+    background: #14161d;
+    color: #9aa3b5;
+    font-weight: 600;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    border-bottom: 1px solid #232734;
     white-space: nowrap;
   }
-
-  /* Barra de estado clásica con celdas inset separadas */
-  .win-status {
-    display: flex;
-    gap: 4px;
-    padding: 3px 5px;
-    background: #ece9d8;
-    border-top: 1px solid #aca899;
+  td {
+    padding: 8px 10px;
+    border-bottom: 1px solid #1b1e28;
+    vertical-align: top;
+  }
+  tr:last-child td { border-bottom: 0; }
+  tr:hover td { background: #141720; }
+  .num { text-align: right; white-space: nowrap; font-family: ui-monospace, monospace; font-size: 12px; }
+  .muted { color: #7e879b; font-size: 12px; }
+  .url-cell { max-width: 460px; word-break: break-all; }
+  .label { font-weight: 600; color: #f0f2f8; margin-right: 6px; }
+  .tags { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .tag {
     font-size: 11px;
+    color: #b4bdd4;
+    background: #1c202c;
+    border: 1px solid #2c3142;
+    border-radius: 4px;
+    padding: 0 5px;
   }
-  .st-cell {
-    padding: 2px 6px;
-    border-top: 1px solid #9c988a;
-    border-left: 1px solid #9c988a;
-    border-right: 1px solid #ffffff;
-    border-bottom: 1px solid #ffffff;
-    background: #ece9d8;
-  }
-  .st-cell.grow { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-  /* Barra de tareas Windows Vista Basic abajo */
-  .taskbar {
-    position: fixed;
-    left: 0; right: 0; bottom: 0;
-    height: 32px;
-    z-index: 50;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 6px;
-    background: linear-gradient(180deg, #56738c 0%, #243c52 48%, #0a1826 50%, #1c354c 100%);
-    border-top: 1px solid #9ec2df;
-    color: #ffffff;
-  }
-  .start-btn {
-    position: relative;
-    top: -3px;
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    border: 2px solid #d4f3ff;
-    background: radial-gradient(circle at 32% 24%, #ffffff 0%, #5ee0ff 28%, #107cd2 58%, #08376e 78%, #34d674 100%);
-    box-shadow: 0 0 10px rgba(70, 210, 255, 0.7);
-    cursor: pointer;
-    display: grid;
-    place-items: center;
-    animation: orbGlow 3s ease-in-out infinite;
-  }
-  @keyframes orbGlow {
-    0%, 100% { box-shadow: 0 0 8px rgba(70, 210, 255, 0.65); }
-    50%      { box-shadow: 0 0 16px rgba(100, 245, 255, 0.98); }
-  }
-  .wflag { display: grid; grid-template-columns: 6px 6px; gap: 2px; transform: skewX(-6deg); }
-  .wflag span { width: 6px; height: 6px; display: block; }
-  .wf1 { background: #ff4e2b; } .wf2 { background: #64d82a; }
-  .wf3 { background: #26afff; } .wf4 { background: #ffd01e; }
-
-  .task-btn {
-    height: 23px;
-    padding: 0 10px;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    background: linear-gradient(180deg, #3b6d9c 0%, #1c446b 100%);
-    border-top: 1px solid #0b1f33;
-    border-left: 1px solid #0b1f33;
-    border-right: 1px solid #7fb2de;
-    border-bottom: 1px solid #7fb2de;
-    font-weight: 700;
-    color: #fff;
-  }
-  .tray {
-    margin-left: auto;
-    height: 23px;
-    padding: 0 8px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    background: #102438;
-    border-top: 1px solid #06101a;
-    border-left: 1px solid #06101a;
-    border-right: 1px solid #537a9c;
-    border-bottom: 1px solid #537a9c;
-    font-family: "Lucida Console", monospace;
-    font-size: 11px;
-  }
-  .led {
-    width: 8px; height: 8px; border-radius: 50%;
-    background: #3be820;
-    border: 1px solid #d4ffca;
-    animation: ledPulse 1.4s steps(2) infinite;
-  }
-  @keyframes ledPulse {
-    0%  { background: #3be820; }
-    50% { background: #196b0c; }
-  }
-
-  /* Menú Inicio rudimentario */
-  .start-menu {
-    position: fixed;
-    left: 6px;
-    bottom: 34px;
-    width: 220px;
-    z-index: 60;
-    background: #ece9d8;
-    border-top: 2px solid #ffffff;
-    border-left: 2px solid #ffffff;
-    border-right: 2px solid #1b3654;
-    border-bottom: 2px solid #1b3654;
-    box-shadow: 4px 4px 0 rgba(0,0,0,0.45);
-    display: none;
-  }
-  .start-menu.open { display: block; }
-  .sm-top {
-    padding: 5px 8px;
-    background: linear-gradient(180deg, #4b87c7 0%, #1c5399 100%);
-    color: #fff;
-    font-weight: 700;
-  }
-  .sm-list { padding: 4px; display: flex; flex-direction: column; gap: 2px; }
-
-  /* Modal clásico */
-  .modal-bg {
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    background: rgba(0, 18, 42, 0.62);
-    display: none;
-    align-items: center;
-    justify-content: center;
-    padding: 12px 12px 42px;
-  }
-  .modal-bg.open { display: flex; }
-  .modal-win {
-    width: 100%;
-    max-width: 1020px;
-    height: 82vh;
-    display: flex;
-    flex-direction: column;
-    background: #a9c7e6;
-    border-top: 2px solid #ffffff;
-    border-left: 2px solid #ffffff;
-    border-right: 2px solid #1e3d63;
-    border-bottom: 2px solid #1e3d63;
-    padding: 3px 5px 5px;
-    box-shadow: 5px 6px 0 rgba(0,0,0,0.5);
-  }
-  .modal-inner {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    background: #ece9d8;
-    border: 1px solid #6b87a6;
-    overflow: hidden;
-  }
-  .modal-bar {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 6px;
-    background: #e1e8f2;
-    border-bottom: 1px solid #8fa4bd;
-  }
-  .preview-frame { flex: 1; width: 100%; border: 0; background: #fff; }
-  .manifest-pre {
-    flex: 1;
-    margin: 0;
-    padding: 10px;
-    overflow: auto;
-    background: #000000;
-    color: #b7ffcf;
-    font-family: "Lucida Console", monospace;
-    font-size: 11px;
-    user-select: text;
-  }
-
-  .empty-state { padding: 50px 14px; text-align: center; font-weight: 700; color: #0c3159; position: relative; z-index: 3; }
-  .hidden { display: none !important; }
-
-  @media (max-width: 820px) {
-    .main-split, .props-area { grid-template-columns: 1fr; }
-    .sidebar { display: none; }
-  }
+  .actions { white-space: nowrap; font-size: 12px; }
+  .actions a { margin-right: 8px; }
+  .empty { padding: 32px; text-align: center; color: #7e879b; }
 </style>
 </head>
 <body>
-  <div class="bg-anim" aria-hidden="true">
-    <div class="bg-ribbon r1"></div>
-    <div class="bg-ribbon r2"></div>
-    <div class="bg-bubble bb1"></div>
-    <div class="bg-bubble bb2"></div>
-    <div class="bg-bubble bb3"></div>
-    <div class="bg-bubble bb4"></div>
+  <header>
+    <h1>snapart — catálogo</h1>
+    <div class="summary" id="summary">Cargando…</div>
+  </header>
+
+  <div class="controls">
+    <input id="q" type="search" placeholder="Filtrar por URL, label, ID o tag…">
+    <select id="sort" aria-label="Ordenar por">
+      <option value="created">Fecha (recientes)</option>
+      <option value="size">Tamaño (.snap)</option>
+      <option value="files">Ficheros</option>
+      <option value="url">URL (A–Z)</option>
+    </select>
+    <button id="reload" type="button">Recargar</button>
   </div>
 
-  <div class="win-frame" role="application" aria-label="SnapArt Artifact Explorer">
-    <div class="titlebar">
-      <div class="title-left">
-        <span class="orb-ico"></span>
-        <span>SnapArt Artifact Explorer v1.0 — Selector de Bolas (.snap)</span>
-      </div>
-      <div class="cap-group" aria-hidden="true">
-        <div class="cap-btn">_</div>
-        <div class="cap-btn">□</div>
-        <div class="cap-btn close">X</div>
-      </div>
-    </div>
-
-    <div class="win-body">
-      <div class="menubar">
-        <div class="menu-row">
-          <button class="mbtn active" data-view="carousel" type="button"><u>O</u>rbes</button>
-          <button class="mbtn" data-view="grid" type="button"><u>E</u>stantería</button>
-          <button class="mbtn" data-view="details" type="button"><u>D</u>etalles</button>
-          <button class="mbtn" id="menuSpin" type="button"><u>A</u>nimar giro</button>
-          <button class="mbtn" id="menuReload" type="button"><u>R</u>ecargar</button>
-        </div>
-        <div id="topCount" style="font-family:'Lucida Console',monospace;color:#1b4573;">Cargando…</div>
-      </div>
-
-      <div class="toolbar">
-        <button class="btn3d" id="tbPrev" type="button">◀ Anterior</button>
-        <button class="btn3d" id="tbNext" type="button">Siguiente ▶</button>
-        <span class="tb-sep"></span>
-        <button class="btn3d active" id="viewCarouselBtn" type="button">◉ Bolas 3D</button>
-        <button class="btn3d" id="viewGridBtn" type="button">⊞ Cuadrícula</button>
-        <button class="btn3d" id="viewDetailsBtn" type="button">☰ Lista</button>
-        <span class="tb-sep"></span>
-        <button class="btn3d" id="btnAutoSpin" type="button">⟳ Girar: ON</button>
-        <span class="tb-sep"></span>
-        <a class="btn3d vista-green" id="tbOpen" href="#" target="_blank" rel="noopener">▶ Abrir</a>
-        <a class="btn3d" id="tbDownload" href="#">↓ .snap</a>
-      </div>
-
-      <div class="addr-strip">
-        <span class="addr-label">Dirección:</span>
-        <div class="addr-input" id="addrPath">snapstore://cargando…</div>
-        <input class="search-input" id="searchInput" type="search" placeholder="Filtrar…">
-        <select class="win-select" id="sortSelect" aria-label="Ordenar">
-          <option value="created">Fecha ↓</option>
-          <option value="size">Tamaño ↓</option>
-          <option value="files">Ficheros ↓</option>
-          <option value="name">Nombre A–Z</option>
-        </select>
-        <button class="btn3d" id="btnReload" type="button">Ir</button>
-      </div>
-
-      <div class="main-split">
-        <aside class="sidebar">
-          <div>
-            <div class="sb-hdr">Carpetas del Store</div>
-            <div id="favList"></div>
-          </div>
-          <div>
-            <div class="sb-hdr">Etiquetas</div>
-            <div id="tagList"></div>
-          </div>
-        </aside>
-
-        <section class="stage-box">
-          <div class="retro-grid"></div>
-          <div class="horizon-line"></div>
-          <div class="stage-top">
-            <span id="stageCaption">Artefactos</span>
-            <span style="font-weight:400;">[Clic / Rueda / ← → / Enter]</span>
-          </div>
-
-          <div id="carouselView" class="orb-carousel-wrap">
-            <button class="stage-arrow prev" id="btnPrev" type="button" title="Anterior">◄</button>
-            <div class="orb-track" id="orbTrack"></div>
-            <button class="stage-arrow next" id="btnNext" type="button" title="Siguiente">►</button>
-          </div>
-
-          <div id="gridView" class="orb-grid hidden"></div>
-
-          <div id="detailsView" class="details-wrap hidden">
-            <table class="classic-tbl">
-              <thead>
-                <tr>
-                  <th>Artefacto</th>
-                  <th>URL</th>
-                  <th>Tipo</th>
-                  <th>.snap</th>
-                  <th>Original</th>
-                  <th>Fich.</th>
-                  <th>Fecha</th>
-                </tr>
-              </thead>
-              <tbody id="detailsBody"></tbody>
-            </table>
-          </div>
-
-          <div id="emptyState" class="empty-state hidden">
-            No hay artefactos que coincidan con el filtro.
-          </div>
-        </section>
-      </div>
-
-      <div class="props-area" id="inspector">
-        <fieldset class="win-group">
-          <legend>Propiedades del Artefacto</legend>
-          <table class="prop-table">
-            <tr><td class="k">Nombre:</td><td class="v" id="inspTitle" style="font-family:Tahoma,sans-serif;font-weight:700;">—</td></tr>
-            <tr><td class="k">URL:</td><td class="v" id="inspUrl">—</td></tr>
-            <tr><td class="k">ID / Tipo:</td><td class="v" id="inspIdType">—</td></tr>
-            <tr><td class="k">Fecha / Fich:</td><td class="v" id="inspDateFiles">—</td></tr>
-          </table>
-          <div class="seg-bar-wrap">
-            <div class="seg-bar-hdr">
-              <span>Compresión ZIP Deflate</span>
-              <span id="inspRatio">—</span>
-            </div>
-            <div class="seg-bar"><div class="seg-fill" id="inspBarFill" style="width:0%"></div></div>
-          </div>
-        </fieldset>
-
-        <fieldset class="win-group">
-          <legend>Acciones y Comando</legend>
-          <div class="action-row">
-            <a class="btn3d vista-green" id="btnOpenTab" href="#" target="_blank" rel="noopener">▶ Abrir Web</a>
-            <button class="btn3d" id="btnPreviewModal" type="button">◉ Vista Previa</button>
-            <button class="btn3d" id="btnManifest" type="button">☰ Manifest</button>
-            <a class="btn3d" id="btnDownload" href="#">↓ Guardar .snap</a>
-          </div>
-          <div id="inspTags" style="display:flex;gap:4px;flex-wrap:wrap;"></div>
-          <div class="dos-cmd" id="inspCmd">C:\&gt; snapart serve —</div>
-        </fieldset>
-      </div>
-
-      <div class="win-status">
-        <div class="st-cell grow" id="stStore">Store: —</div>
-        <div class="st-cell" id="stDisk">—</div>
-        <div class="st-cell" id="stEngine">Motor: —</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Menú Inicio clásico -->
-  <div class="start-menu" id="startMenu">
-    <div class="sm-top">SnapArt · Vista Basic</div>
-    <div class="sm-list">
-      <button class="sb-item" data-start-view="carousel" type="button"><span>◉ Selector de Bolas</span></button>
-      <button class="sb-item" data-start-view="grid" type="button"><span>⊞ Cuadrícula</span></button>
-      <button class="sb-item" data-start-view="details" type="button"><span>☰ Lista Explorer</span></button>
-      <button class="sb-item" id="startSpin" type="button"><span>⟳ Activar/Pausar giro</span></button>
-      <button class="sb-item" id="startReload" type="button"><span>↻ Recargar Store</span></button>
-    </div>
-  </div>
-
-  <!-- Barra de tareas Vista -->
-  <footer class="taskbar">
-    <button class="start-btn" id="startBtn" type="button" title="Inicio">
-      <span class="wflag"><span class="wf1"></span><span class="wf2"></span><span class="wf3"></span><span class="wf4"></span></span>
-    </button>
-    <div class="task-btn">
-      <span class="orb-ico" style="width:13px;height:13px;"></span>
-      <span>SnapArt Artifact Explorer</span>
-    </div>
-    <div class="tray">
-      <span class="led"></span>
-      <span id="trayInfo">0 snaps</span>
-      <span id="trayClock">--:--</span>
-    </div>
-  </footer>
-
-  <!-- Modal clásico -->
-  <div class="modal-bg" id="modalBackdrop">
-    <div class="modal-win">
-      <div class="titlebar">
-        <div class="title-left">
-          <span class="orb-ico"></span>
-          <span id="modalTitle">Visor</span>
-        </div>
-        <div class="cap-group">
-          <button class="cap-btn close" id="btnCloseModal" type="button" style="cursor:pointer;">X</button>
-        </div>
-      </div>
-      <div class="modal-inner">
-        <div class="modal-bar">
-          <a class="btn3d vista-green" id="modalExternal" href="#" target="_blank" rel="noopener">↗ Pestaña nueva</a>
-          <div class="addr-input" id="modalAddr">about:blank</div>
-        </div>
-        <iframe class="preview-frame" id="previewFrame" title="Vista previa del artefacto"></iframe>
-        <pre class="manifest-pre hidden" id="manifestPre"></pre>
-      </div>
-    </div>
+  <div class="table-wrap">
+    <table id="catalog-table">
+      <thead>
+        <tr>
+          <th>Fecha</th>
+          <th>Artefacto / URL</th>
+          <th>Tipo</th>
+          <th class="num">Ficheros</th>
+          <th class="num">Comprimido</th>
+          <th class="num">Original</th>
+          <th>ID</th>
+          <th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody id="rows">
+        <tr><td colspan="8" class="empty">Cargando…</td></tr>
+      </tbody>
+    </table>
   </div>
 
 <script>
 (() => {
-  const PALETTES = [
-    ["#9cf4ff", "#1784e8", "#053375"],
-    ["#b0ff88", "#3bc620", "#115909"],
-    ["#96fff4", "#0db3b8", "#064961"],
-    ["#ffe682", "#eb8a10", "#7f3604"],
-    ["#dfb5ff", "#7c44dc", "#351272"],
-    ["#ffaacb", "#dd4076", "#701134"],
-  ];
-
-  let allArtifacts = [];
-  let filtered = [];
-  let selectedIdx = 0;
-  let currentView = "carousel";
-  let activeTag = "";
-  let activeKind = "";
-  let autoSpin = true;
-  let spinTimer = null;
-  let hoverPaused = false;
-
+  let artifacts = [];
   const $ = (id) => document.getElementById(id);
 
   function human(bytes) {
     let n = Number(bytes || 0);
-    for (const unit of ["B", "KB", "MB", "GB", "TB"]) {
-      if (Math.abs(n) < 1024 || unit === "TB") {
-        return unit === "B" ? `${n.toFixed(0)} ${unit}` : `${n.toFixed(1)} ${unit}`;
+    for (const u of ["B", "KB", "MB", "GB", "TB"]) {
+      if (Math.abs(n) < 1024 || u === "TB") {
+        return u === "B" ? `${n.toFixed(0)} ${u}` : `${n.toFixed(1)} ${u}`;
       }
       n /= 1024;
     }
     return `${n.toFixed(1)} TB`;
   }
 
-  function paletteFor(art) {
-    let h = 0;
-    const s = art.id || art.url || "";
-    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-    return PALETTES[h % PALETTES.length];
-  }
-  function hostOf(u) { try { return new URL(u).hostname; } catch { return u || "local"; } }
-  function displayName(a) { return a.label || hostOf(a.url); }
-  function monogram(a) {
-    const h = hostOf(a.url).replace(/^www\./, "");
-    return ((h.split(".")[0]) || "SN").slice(0, 2).toUpperCase();
-  }
   function entryHref(a) {
     const e = (a.entry || "").replace(/^\/+/, "");
     return e ? `/a/${a.id}/${encodeURI(e)}` : `/a/${a.id}/`;
   }
-  function orbBg(a) {
-    const [c1, c2, c3] = paletteFor(a);
-    return `radial-gradient(circle at 30% 24%, ${c1} 0%, ${c2} 54%, ${c3} 100%)`;
-  }
 
-  function buildOrb(art) {
-    const orb = document.createElement("div");
-    orb.className = "orb";
-    orb.style.background = orbBg(art);
-    if (art.preview_image) {
-      const img = document.createElement("img");
-      img.className = "orb-thumb";
-      img.loading = "lazy";
-      img.alt = "";
-      img.src = `/a/${art.id}/${encodeURI(art.preview_image)}`;
-      img.onerror = () => img.remove();
-      orb.appendChild(img);
-    }
-    const tint = document.createElement("div");
-    tint.className = "orb-tint";
-    tint.style.background = orbBg(art);
-    orb.appendChild(tint);
-
-    const glint = document.createElement("div");
-    glint.className = "orb-glint";
-    orb.appendChild(glint);
-
-    const code = document.createElement("div");
-    code.className = "orb-code";
-    code.textContent = monogram(art);
-    orb.appendChild(code);
-
-    const kb = document.createElement("div");
-    kb.className = "orb-kb";
-    kb.textContent = human(art.packed_bytes);
-    orb.appendChild(kb);
-    return orb;
-  }
-
-  function renderSidebar() {
-    const fav = $("favList");
-    fav.innerHTML = "";
-    const items = [
-      { label: "📁 Todos", kind: "", count: allArtifacts.length },
-      { label: "🌐 Sitios (site)", kind: "site", count: allArtifacts.filter((a) => a.kind === "site").length },
-      { label: "📄 Páginas (page)", kind: "page", count: allArtifacts.filter((a) => a.kind === "page").length },
-    ];
-    for (const it of items) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "sb-item" + (activeKind === it.kind && !activeTag ? " active" : "");
-      b.innerHTML = `<span>${it.label}</span><span class="sb-n">[${it.count}]</span>`;
-      b.onclick = () => { activeKind = it.kind; activeTag = ""; applyFilter(); };
-      fav.appendChild(b);
-    }
-
-    const tc = new Map();
-    for (const a of allArtifacts) for (const t of (a.tags || [])) tc.set(t, (tc.get(t) || 0) + 1);
-    const tl = $("tagList");
-    tl.innerHTML = "";
-    for (const [tag, cnt] of [...tc.entries()].sort()) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "sb-item" + (activeTag === tag ? " active" : "");
-      b.innerHTML = `<span>🏷 ${tag}</span><span class="sb-n">[${cnt}]</span>`;
-      b.onclick = () => { activeTag = activeTag === tag ? "" : tag; applyFilter(); };
-      tl.appendChild(b);
-    }
-  }
-
-  function applyFilter() {
-    const q = $("searchInput").value.trim().toLowerCase();
-    const sort = $("sortSelect").value;
-    const prevId = filtered[selectedIdx]?.id;
-
-    filtered = allArtifacts.filter((a) => {
-      if (activeKind && a.kind !== activeKind) return false;
-      if (activeTag && !(a.tags || []).includes(activeTag)) return false;
+  function render() {
+    const q = $("q").value.trim().toLowerCase();
+    const sort = $("sort").value;
+    const list = artifacts.filter((a) => {
       if (!q) return true;
       return [a.id, a.url, a.label, a.kind, ...(a.tags || [])].join(" ").toLowerCase().includes(q);
     });
-    filtered.sort((a, b) => {
+    list.sort((a, b) => {
       if (sort === "size") return (b.packed_bytes || 0) - (a.packed_bytes || 0);
       if (sort === "files") return (b.files_count || 0) - (a.files_count || 0);
-      if (sort === "name") return displayName(a).localeCompare(displayName(b));
+      if (sort === "url") return String(a.url || "").localeCompare(String(b.url || ""));
       return String(b.created || "").localeCompare(String(a.created || ""));
     });
 
-    const keep = prevId ? filtered.findIndex((a) => a.id === prevId) : 0;
-    selectedIdx = keep >= 0 ? keep : 0;
-    renderSidebar();
-    renderAll();
-  }
-
-  function renderCarousel() {
-    const track = $("orbTrack");
-    track.innerHTML = "";
-    const n = filtered.length;
-    filtered.forEach((art, idx) => {
-      let rel = idx - selectedIdx;
-      if (n > 2) {
-        if (rel > n / 2) rel -= n;
-        if (rel < -n / 2) rel += n;
-      }
-      const abs = Math.abs(rel);
-      const slot = document.createElement("div");
-      slot.className = "orb-slot" + (idx === selectedIdx ? " selected" : "");
-
-      const x = rel * 158;
-      const y = abs === 0 ? -8 : Math.min(26, abs * 13);
-      const scale = abs === 0 ? 1.12 : Math.max(0.54, 0.85 - abs * 0.14);
-      const opacity = abs > 3 ? 0 : Math.max(0.32, 1 - abs * 0.2);
-
-      slot.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px) scale(${scale})`;
-      slot.style.zIndex = String(10 - Math.min(9, Math.round(abs)));
-      slot.style.opacity = String(opacity);
-      slot.style.pointerEvents = abs > 3 ? "none" : "auto";
-
-      const bob = document.createElement("div");
-      bob.className = "orb-bob";
-      bob.style.animationDelay = `${(idx % 5) * -0.55}s`;
-
-      const halo = document.createElement("div");
-      halo.className = "orb-halo";
-      bob.appendChild(halo);
-      bob.appendChild(buildOrb(art));
-      slot.appendChild(bob);
-
-      const sh = document.createElement("div");
-      sh.className = "orb-shadow";
-      sh.style.animationDelay = `${(idx % 5) * -0.55}s`;
-      slot.appendChild(sh);
-
-      const lbl = document.createElement("div");
-      lbl.className = "orb-label";
-      lbl.textContent = displayName(art);
-      slot.appendChild(lbl);
-
-      slot.onclick = () => {
-        if (idx === selectedIdx) openPreview(art);
-        else { selectedIdx = idx; renderAll(); }
-      };
-      slot.ondblclick = () => window.open(entryHref(art), "_blank", "noopener");
-      track.appendChild(slot);
-    });
-  }
-
-  function renderGrid() {
-    const grid = $("gridView");
-    grid.innerHTML = "";
-    filtered.forEach((art, idx) => {
-      const tile = document.createElement("div");
-      tile.className = "orb-tile" + (idx === selectedIdx ? " selected" : "");
-      tile.appendChild(buildOrb(art));
-      const lbl = document.createElement("div");
-      lbl.className = "orb-label";
-      lbl.style.marginTop = "6px";
-      lbl.textContent = displayName(art);
-      tile.appendChild(lbl);
-      tile.onclick = () => { selectedIdx = idx; renderAll(); };
-      tile.ondblclick = () => openPreview(art);
-      grid.appendChild(tile);
-    });
-  }
-
-  function renderDetails() {
-    const tbody = $("detailsBody");
+    const tbody = $("rows");
     tbody.innerHTML = "";
-    filtered.forEach((art, idx) => {
-      const tr = document.createElement("tr");
-      if (idx === selectedIdx) tr.className = "selected";
-      for (const val of [
-        displayName(art),
-        art.url || "local",
-        art.kind || "-",
-        human(art.packed_bytes),
-        human(art.total_bytes),
-        String(art.files_count || 0),
-        String(art.created || "").slice(0, 16).replace("T", " "),
-      ]) {
-        const td = document.createElement("td");
-        td.textContent = val;
-        tr.appendChild(td);
-      }
-      tr.onclick = () => { selectedIdx = idx; renderAll(); };
-      tr.ondblclick = () => openPreview(art);
-      tbody.appendChild(tr);
-    });
-  }
-
-  function renderInspector() {
-    const art = filtered[selectedIdx];
-    const insp = $("inspector");
-    if (!art) {
-      insp.classList.add("hidden");
-      $("addrPath").textContent = "snapstore://(vacío)";
+    if (!list.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty">Sin artefactos</td></tr>`;
       return;
     }
-    insp.classList.remove("hidden");
-    const href = entryHref(art);
-    const dl = `/download/${art.id}.snap`;
-    $("addrPath").textContent = `snapstore://${art.id.slice(0, 12)}/${art.entry || ""}`;
-    $("inspTitle").textContent = displayName(art);
-    $("inspUrl").textContent = art.url || "local";
-    $("inspIdType").textContent = `${art.id.slice(0, 12)} · ${art.kind || "site"}${art.depth ? " · nivel " + art.depth : ""}`;
-    $("inspDateFiles").textContent = `${String(art.created || "").slice(0, 16).replace("T", " ")} · ${art.files_count || 0} ficheros`;
 
-    const raw = Math.max(1, art.total_bytes || 0);
-    const packed = art.packed_bytes || 0;
-    const pct = Math.min(100, Math.round((packed * 100) / raw));
-    $("inspRatio").textContent = `${human(packed)} / ${human(raw)} (${pct}%)`;
-    $("inspBarFill").style.width = `${Math.max(6, pct)}%`;
+    for (const a of list) {
+      const tr = document.createElement("tr");
+      const href = entryHref(a);
 
-    $("btnOpenTab").href = href;
-    $("tbOpen").href = href;
-    $("btnDownload").href = dl;
-    $("tbDownload").href = dl;
-    $("btnPreviewModal").onclick = () => openPreview(art);
-    $("btnManifest").onclick = () => openManifest(art);
-    $("inspCmd").textContent = `C:\\> snapart serve ${art.id.slice(0, 12)}`;
+      const tdDate = document.createElement("td");
+      tdDate.className = "muted";
+      tdDate.style.whiteSpace = "nowrap";
+      tdDate.textContent = String(a.created || "").slice(0, 16).replace("T", " ");
+      tr.appendChild(tdDate);
 
-    const tagsEl = $("inspTags");
-    tagsEl.innerHTML = "";
-    for (const t of (art.tags || [])) {
-      const sp = document.createElement("span");
-      sp.className = "tag-chip";
-      sp.textContent = t;
-      tagsEl.appendChild(sp);
-    }
-  }
-
-  function renderAll() {
-    const has = filtered.length > 0;
-    $("emptyState").classList.toggle("hidden", has);
-    $("carouselView").classList.toggle("hidden", !has || currentView !== "carousel");
-    $("gridView").classList.toggle("hidden", !has || currentView !== "grid");
-    $("detailsView").classList.toggle("hidden", !has || currentView !== "details");
-    $("topCount").textContent = `${filtered.length}/${allArtifacts.length} snaps`;
-    $("stageCaption").textContent = has
-      ? `Orbe ${selectedIdx + 1}/${filtered.length}: ${displayName(filtered[selectedIdx])}`
-      : "Sin artefactos";
-    if (has) {
-      if (currentView === "carousel") renderCarousel();
-      else if (currentView === "grid") renderGrid();
-      else renderDetails();
-    }
-    renderInspector();
-  }
-
-  function setView(v) {
-    currentView = v;
-    $("viewCarouselBtn").classList.toggle("active", v === "carousel");
-    $("viewGridBtn").classList.toggle("active", v === "grid");
-    $("viewDetailsBtn").classList.toggle("active", v === "details");
-    document.querySelectorAll(".mbtn[data-view]").forEach((el) => el.classList.toggle("active", el.dataset.view === v));
-    $("startMenu").classList.remove("open");
-    renderAll();
-  }
-
-  function step(d) {
-    if (!filtered.length) return;
-    selectedIdx = (selectedIdx + d + filtered.length) % filtered.length;
-    renderAll();
-  }
-
-  function syncSpin() {
-    $("btnAutoSpin").classList.toggle("active", autoSpin);
-    $("btnAutoSpin").textContent = autoSpin ? "⟳ Girar: ON" : "⟳ Girar: OFF";
-    if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
-    if (autoSpin) {
-      spinTimer = setInterval(() => {
-        if (!hoverPaused && currentView === "carousel" && !$("modalBackdrop").classList.contains("open")) {
-          step(1);
+      const tdUrl = document.createElement("td");
+      tdUrl.className = "url-cell";
+      if (a.label) {
+        const lbl = document.createElement("span");
+        lbl.className = "label";
+        lbl.textContent = a.label;
+        tdUrl.appendChild(lbl);
+      }
+      const link = document.createElement("a");
+      link.href = href;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = a.url || "local";
+      tdUrl.appendChild(link);
+      const tags = [...(a.depth ? [`nivel ${a.depth}`] : []), ...(a.tags || [])];
+      if (tags.length) {
+        const div = document.createElement("div");
+        div.className = "tags";
+        for (const t of tags) {
+          const sp = document.createElement("span");
+          sp.className = "tag";
+          sp.textContent = t;
+          div.appendChild(sp);
         }
-      }, 2800);
+        tdUrl.appendChild(div);
+      }
+      tr.appendChild(tdUrl);
+
+      const tdKind = document.createElement("td");
+      tdKind.textContent = a.kind || "-";
+      tr.appendChild(tdKind);
+
+      const tdFiles = document.createElement("td");
+      tdFiles.className = "num";
+      tdFiles.textContent = String(a.files_count || 0);
+      tr.appendChild(tdFiles);
+
+      const tdPacked = document.createElement("td");
+      tdPacked.className = "num";
+      tdPacked.textContent = human(a.packed_bytes);
+      tr.appendChild(tdPacked);
+
+      const tdRaw = document.createElement("td");
+      tdRaw.className = "num muted";
+      tdRaw.textContent = human(a.total_bytes);
+      tr.appendChild(tdRaw);
+
+      const tdId = document.createElement("td");
+      const code = document.createElement("code");
+      code.textContent = (a.id || "").slice(0, 12);
+      tdId.appendChild(code);
+      tr.appendChild(tdId);
+
+      const tdAct = document.createElement("td");
+      tdAct.className = "actions";
+      for (const [text, url, blank] of [
+        ["abrir", href, true],
+        ["manifest", `/a/${a.id}/__snapart`, true],
+        [".snap", `/download/${a.id}.snap`, false],
+      ]) {
+        const el = document.createElement("a");
+        el.href = url;
+        el.textContent = text;
+        if (blank) { el.target = "_blank"; el.rel = "noopener"; }
+        tdAct.appendChild(el);
+      }
+      tr.appendChild(tdAct);
+
+      tbody.appendChild(tr);
     }
   }
 
-  function openPreview(art) {
-    const href = entryHref(art);
-    $("modalTitle").textContent = `Internet Explorer — ${displayName(art)}`;
-    $("modalAddr").textContent = `${location.origin}${href}`;
-    $("modalExternal").href = href;
-    $("manifestPre").classList.add("hidden");
-    $("previewFrame").classList.remove("hidden");
-    $("previewFrame").src = href;
-    $("modalBackdrop").classList.add("open");
-  }
-
-  async function openManifest(art) {
-    const href = `/a/${art.id}/__snapart`;
-    $("modalTitle").textContent = `Notepad — ${art.id.slice(0, 12)}/manifest.json`;
-    $("modalAddr").textContent = `${location.origin}${href}`;
-    $("modalExternal").href = href;
-    $("previewFrame").classList.add("hidden");
-    $("previewFrame").src = "about:blank";
-    $("manifestPre").classList.remove("hidden");
-    $("manifestPre").textContent = "Leyendo manifest.json…";
-    $("modalBackdrop").classList.add("open");
-    try {
-      const r = await fetch(href);
-      $("manifestPre").textContent = await r.text();
-    } catch (e) {
-      $("manifestPre").textContent = `Error: ${e}`;
-    }
-  }
-
-  function closeModal() {
-    $("modalBackdrop").classList.remove("open");
-    $("previewFrame").src = "about:blank";
-  }
-
-  async function loadCatalog() {
+  async function load() {
     try {
       const r = await fetch("/__snapart/catalog.json", { cache: "no-store" });
       const d = await r.json();
-      allArtifacts = d.artifacts || [];
-      $("stStore").textContent = `Store: ${d.store || "local"}`;
-      $("stDisk").textContent = `${human(d.total_packed_bytes)} en disco (${human(d.total_raw_bytes)})`;
-      $("stEngine").textContent = `Motor: ${d.engine || "snapart"}`;
-      $("trayInfo").textContent = `${d.count || allArtifacts.length} snaps`;
-      applyFilter();
+      artifacts = d.artifacts || [];
+      $("summary").textContent =
+        `${d.count || artifacts.length} artefactos · ${human(d.total_packed_bytes)} en disco (${human(d.total_raw_bytes)} sin comprimir) · ${d.store || ""}`;
+      render();
     } catch (e) {
-      $("stStore").textContent = `Error: ${e}`;
+      $("summary").textContent = `Error: ${e}`;
     }
   }
 
-  function tickClock() {
-    $("trayClock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  }
-  tickClock();
-  setInterval(tickClock, 15000);
-
-  $("viewCarouselBtn").onclick = () => setView("carousel");
-  $("viewGridBtn").onclick = () => setView("grid");
-  $("viewDetailsBtn").onclick = () => setView("details");
-  document.querySelectorAll(".mbtn[data-view]").forEach((el) => el.onclick = () => setView(el.dataset.view));
-  $("btnAutoSpin").onclick = () => { autoSpin = !autoSpin; syncSpin(); };
-  $("menuSpin").onclick = () => { autoSpin = !autoSpin; syncSpin(); };
-  $("btnReload").onclick = () => loadCatalog();
-  $("menuReload").onclick = () => loadCatalog();
-  $("btnPrev").onclick = () => step(-1);
-  $("btnNext").onclick = () => step(1);
-  $("tbPrev").onclick = () => step(-1);
-  $("tbNext").onclick = () => step(1);
-  $("searchInput").oninput = () => applyFilter();
-  $("sortSelect").onchange = () => applyFilter();
-  $("btnCloseModal").onclick = closeModal;
-  $("modalBackdrop").onclick = (e) => { if (e.target === $("modalBackdrop")) closeModal(); };
-
-  $("startBtn").onclick = (e) => { e.stopPropagation(); $("startMenu").classList.toggle("open"); };
-  document.addEventListener("click", (e) => {
-    if (!$("startMenu").contains(e.target) && e.target !== $("startBtn")) $("startMenu").classList.remove("open");
-  });
-  document.querySelectorAll("[data-start-view]").forEach((el) => el.onclick = () => setView(el.dataset.startView));
-  $("startSpin").onclick = () => { autoSpin = !autoSpin; syncSpin(); $("startMenu").classList.remove("open"); };
-  $("startReload").onclick = () => { loadCatalog(); $("startMenu").classList.remove("open"); };
-
-  $("carouselView").addEventListener("mouseenter", () => { hoverPaused = true; });
-  $("carouselView").addEventListener("mouseleave", () => { hoverPaused = false; });
-  $("carouselView").addEventListener("wheel", (e) => {
-    if (!filtered.length) return;
-    e.preventDefault();
-    step(e.deltaY > 0 || e.deltaX > 0 ? 1 : -1);
-  }, { passive: false });
-
-  window.addEventListener("keydown", (e) => {
-    if ($("modalBackdrop").classList.contains("open")) {
-      if (e.key === "Escape") closeModal();
-      return;
-    }
-    if (document.activeElement === $("searchInput")) return;
-    if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
-    else if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
-    else if (e.key === "Enter" && filtered[selectedIdx]) { openPreview(filtered[selectedIdx]); }
-  });
-
-  syncSpin();
-  loadCatalog();
+  $("q").oninput = render;
+  $("sort").onchange = render;
+  $("reload").onclick = load;
+  load();
 })();
 </script>
 </body>

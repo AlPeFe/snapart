@@ -1021,13 +1021,11 @@ def _resolve_store_artifact(aid: str) -> Path | None:
     return hits[0] if len(hits) == 1 else None
 
 
-_CATALOG_FALLBACK_HTML = """<!doctype html><meta charset=utf-8><title>SnapArt Catálogo</title>
-<style>body{font:13px Tahoma,Segoe UI,sans-serif;background:linear-gradient(180deg,#1b7ad8,#8be2ff 65%,#5cc93d);min-height:100vh;margin:0;padding:24px;color:#0b3158}
-.win{max-width:900px;margin:auto;background:rgba(240,250,255,.9);border:2px solid #2a70b5;border-radius:10px;padding:18px;box-shadow:0 16px 40px rgba(0,40,90,.35)}
-.orbs{display:flex;flex-wrap:wrap;gap:18px;margin-top:16px}.orb{width:128px;text-align:center;text-decoration:none;color:#0b3158}
-.ball{width:96px;height:96px;margin:auto;border-radius:50%;background:radial-gradient(circle at 30% 25%,#fff,#55c8ff 35%,#1472cc 75%,#09397a);border:2px solid #fff;box-shadow:0 10px 20px rgba(0,40,90,.35);display:grid;place-items:center;color:#fff;font-weight:700}</style>
-<div class=win><h1>SnapArt Catálogo</h1><div id=out class=orbs>Cargando…</div></div>
-<script>fetch('/__snapart/catalog.json').then(r=>r.json()).then(d=>{out.innerHTML=(d.artifacts||[]).map(a=>`<a class=orb href="/a/${a.id}/${encodeURI(a.entry||'')}"><div class=ball>${(a.label||a.id).slice(0,4)}</div><div>${a.label||a.url}</div></a>`).join('')||'Store vacío';});</script>"""
+_CATALOG_FALLBACK_HTML = """<!doctype html><meta charset=utf-8><title>snapart — catálogo</title>
+<style>body{background:#0e0f13;color:#e8eaf0;font:13.5px ui-sans-serif,system-ui;margin:0;padding:24px}
+a{color:#8b98ff;text-decoration:none}table{width:100%;border-collapse:collapse}th,td{padding:6px 8px;border-bottom:1px solid #232734;text-align:left}</style>
+<h1>snapart — catálogo</h1><table id="catalog-table"><tbody id=out><tr><td>Cargando…</td></tr></tbody></table>
+<script>fetch('/__snapart/catalog.json').then(r=>r.json()).then(d=>{out.innerHTML=(d.artifacts||[]).map(a=>`<tr><td>${(a.created||'').slice(0,16).replace('T',' ')}</td><td><a href="/a/${a.id}/${encodeURI(a.entry||'')}">${a.label||a.url}</a></td><td>${a.files_count} fich</td><td>${a.id.slice(0,12)}</td></tr>`).join('')||'<tr><td>Store vacío</td></tr>';});</script>"""
 
 
 def _load_catalog_html() -> bytes:
@@ -1807,7 +1805,7 @@ def main() -> None:
     sv.add_argument("--python", action="store_true", help="no delegar en el binario Go")
     sv.set_defaults(func=cmd_serve)
 
-    cat = sub.add_parser("catalog", help="catálogo visual multi-artefacto (orbes Frutiger Aero)")
+    cat = sub.add_parser("catalog", help="catálogo HTTP simple multi-artefacto")
     cat.add_argument("--port", type=int, default=8790)
     cat.add_argument("--bind", default="127.0.0.1")
     cat.add_argument("--open", action="store_true")

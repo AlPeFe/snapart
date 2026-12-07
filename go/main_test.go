@@ -287,7 +287,7 @@ func TestCatalogHandler(t *testing.T) {
 	// 1) UI HTML embebida
 	recUI := httptest.NewRecorder()
 	h.ServeHTTP(recUI, httptest.NewRequest(http.MethodGet, "/", nil))
-	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), "SnapArt Artifact Explorer") {
+	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), "catalog-table") {
 		t.Fatalf("catalog UI failed: code=%d", recUI.Code)
 	}
 

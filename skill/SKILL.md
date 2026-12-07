@@ -83,7 +83,7 @@ Depth presets (`--depth`):
 ## Workflow 2 — Fast HTTP serving (serve / view / open)
 
 ```bash
-# Visual multi-artifact catalog (Frutiger Aero orb selector serving all .snap files):
+# Simple multi-artifact catalog (table with date, size, files, tags, serving all .snap files):
 scripts/snapserve --catalog [--port 8790] [--open]
 scripts/snapart catalog [--port 8790] [--bind 127.0.0.1] [--open] [--python]
 

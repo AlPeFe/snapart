@@ -456,8 +456,8 @@ class SnapartTestCase(unittest.TestCase):
         base = f"http://127.0.0.1:{port}"
         try:
             ui = urllib.request.urlopen(base + "/").read().decode("utf-8")
-            self.assertIn("SnapArt Artifact Explorer", ui)
-            self.assertIn("orb-carousel-wrap", ui)
+            self.assertIn("snapart — catálogo", ui)
+            self.assertIn("catalog-table", ui)
 
             cat = json.loads(urllib.request.urlopen(base + "/__snapart/catalog.json").read())
             self.assertEqual(cat["count"], 1)
