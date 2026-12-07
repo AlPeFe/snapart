@@ -253,12 +253,21 @@ func urlKey(raw string) string {
 	}
 	parsed, err := url.Parse(raw)
 	host := "desconocido"
-	var urlPath string
 	if err == nil {
 		if h := strings.ToLower(parsed.Hostname()); h != "" {
 			host = h
 		}
-		urlPath = parsed.EscapedPath()
+	}
+	// Ruta cruda antes de ?/# para coincidir con urlparse(url).path de Python sin re-escapar Unicode.
+	var urlPath string
+	if idx := strings.Index(raw, "://"); idx >= 0 {
+		rest := raw[idx+3:]
+		if q := strings.IndexAny(rest, "?#"); q >= 0 {
+			rest = rest[:q]
+		}
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			urlPath = rest[slash:]
+		}
 	}
 	parts := []string{slug(host, 60)}
 	for _, seg := range strings.Split(urlPath, "/") {

@@ -33,11 +33,13 @@ def load_snapart_module(store: Path):
 def run_cli(store: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     env = os.environ.copy()
     env["SNAPSTORE"] = str(store)
+    env["PYTHONUTF8"] = "1"
     return subprocess.run(
         [sys.executable, str(CLI), *args],
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=check,
     )
 
