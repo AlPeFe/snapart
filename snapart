@@ -988,25 +988,6 @@ class ZipPool:
 
 POOL = ZipPool()
 
-_PREVIEW_IMG_EXTS = (".jpg", ".jpeg", ".png", ".webp")
-_SKIP_PREVIEW_HINTS = ("favicon", "/unit/", "/icon", "144.png", "default.jpg", "default_pic")
-
-
-def _pick_preview_image(files: list[dict]) -> str:
-    """Elige una imagen representativa dentro del .snap para el interior del orbe."""
-    fallback = ""
-    for f in files:
-        p = f.get("path") or ""
-        pl = p.lower()
-        sz = f.get("bytes") or 0
-        if not any(pl.endswith(ext) for ext in _PREVIEW_IMG_EXTS):
-            continue
-        if not fallback:
-            fallback = p
-        if sz >= 4096 and not any(h in pl for h in _SKIP_PREVIEW_HINTS):
-            return p
-    return fallback
-
 
 def _resolve_store_artifact(aid: str) -> Path | None:
     clean = aid.strip().lower()
@@ -1025,7 +1006,7 @@ _CATALOG_FALLBACK_HTML = """<!doctype html><meta charset=utf-8><title>snapart �
 <style>body{background:#0e0f13;color:#e8eaf0;font:13.5px ui-sans-serif,system-ui;margin:0;padding:24px}
 a{color:#8b98ff;text-decoration:none}table{width:100%;border-collapse:collapse}th,td{padding:6px 8px;border-bottom:1px solid #232734;text-align:left}</style>
 <h1>snapart — catálogo</h1><table id="catalog-table"><tbody id=out><tr><td>Cargando…</td></tr></tbody></table>
-<script>fetch('/__snapart/catalog.json').then(r=>r.json()).then(d=>{out.innerHTML=(d.artifacts||[]).map(a=>`<tr><td>${(a.created||'').slice(0,16).replace('T',' ')}</td><td><a href="/a/${a.id}/${encodeURI(a.entry||'')}">${a.label||a.url}</a></td><td>${a.files_count} fich</td><td>${a.id.slice(0,12)}</td></tr>`).join('')||'<tr><td>Store vacío</td></tr>';});</script>"""
+<script>fetch('/__snapart/catalog.json').then(r=>r.json()).then(d=>{const out=document.getElementById('out');out.textContent='';const list=d.artifacts||[];if(!list.length){const tr=document.createElement('tr');const td=document.createElement('td');td.textContent='Store vacío';tr.appendChild(td);out.appendChild(tr);return;}for(const a of list){const tr=document.createElement('tr');const td1=document.createElement('td');td1.textContent=String(a.created||'').slice(0,16).replace('T',' ');const td2=document.createElement('td');const lk=document.createElement('a');lk.href='/a/'+a.id+'/'+encodeURI((a.entry||'').replace(/^\\/+/,''));lk.textContent=a.label||a.url||'local';td2.appendChild(lk);const td3=document.createElement('td');td3.textContent=(a.files_count||0)+' fich';const td4=document.createElement('td');td4.textContent=String(a.id||'').slice(0,12);tr.append(td1,td2,td3,td4);out.appendChild(tr);}});</script>"""
 
 
 def _load_catalog_html() -> bytes:
@@ -1039,6 +1020,17 @@ def _load_catalog_html() -> bytes:
     return _CATALOG_FALLBACK_HTML.encode("utf-8")
 
 
+def _peek_manifest(path: Path) -> dict:
+    key = str(path)
+    mt = path.stat().st_mtime
+    with POOL.lock:
+        entry = POOL.items.get(key)
+        if entry and entry[0] == mt:
+            return entry[1].manifest
+    with zipfile.ZipFile(path) as zf:
+        return json.loads(zf.read("manifest.json"))
+
+
 def build_catalog_payload(engine: str = "python") -> dict:
     ensure_store()
     artifacts = []
@@ -1046,10 +1038,9 @@ def build_catalog_payload(engine: str = "python") -> dict:
     total_raw = 0
     for p in sorted(OBJECTS.rglob("*.snap")):
         try:
-            snap = POOL.get(p)
+            m = _peek_manifest(p)
         except (OSError, KeyError, ValueError, zipfile.BadZipFile):
             continue
-        m = snap.manifest
         packed = p.stat().st_size
         raw = int(m.get("total_bytes") or 0)
         total_packed += packed
@@ -1067,7 +1058,6 @@ def build_catalog_payload(engine: str = "python") -> dict:
             "packed_bytes": packed,
             "tags": m.get("tags") or [],
             "depth": src.get("depth"),
-            "preview_image": _pick_preview_image(m.get("files") or []),
         })
     artifacts.sort(key=lambda i: i.get("created") or "", reverse=True)
     return {
@@ -1128,7 +1118,13 @@ def make_catalog_handler(quiet: bool = False):
                     self.send_header("ETag", etag)
                     self.end_headers()
                     return
-            data = b"" if head_only else c.zf.read(member)
+            if head_only:
+                data = b""
+            else:
+                try:
+                    data = c.zf.read(member)
+                except KeyError:
+                    return self.send_error(404, "no está en el artefacto")
             self.send_response(200)
             self.send_header("Content-Type", self._guess_type(member))
             self.send_header("Content-Length", str(info.file_size if head_only else len(data)))
@@ -1179,6 +1175,8 @@ def make_catalog_handler(quiet: bool = False):
                 return
             m_root = re.fullmatch(r"/a/([0-9a-fA-F]{4,64})", raw_path)
             if m_root:
+                if not _resolve_store_artifact(m_root.group(1)):
+                    return self.send_error(404, "artefacto no encontrado")
                 self.send_response(302)
                 self.send_header("Location", f"/a/{m_root.group(1)}/")
                 self.end_headers()
@@ -1212,7 +1210,7 @@ def cmd_catalog(args) -> None:
     httpd = ThreadingHTTPServer((args.bind, args.port), make_catalog_handler(quiet=getattr(args, "quiet", False)))
     actual_port = httpd.server_address[1]
     url = f"http://{'127.0.0.1' if args.bind in ('0.0.0.0', '') else args.bind}:{actual_port}/"
-    print(f"snapart catálogo visual ({STORE}) en {url}", flush=True)
+    print(f"snapart catálogo ({STORE}) en {url}", flush=True)
     if args.open:
         threading.Timer(0.3, lambda: webbrowser.open(url)).start()
     try:

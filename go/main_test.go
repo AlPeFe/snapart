@@ -301,7 +301,7 @@ func TestCatalogHandler(t *testing.T) {
 	if err := json.Unmarshal(recJSON.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Count != 1 || payload.Artifacts[0].PreviewImage != "cover.png" {
+	if payload.Count != 1 || payload.Artifacts[0].ID == "" {
 		t.Fatalf("unexpected catalog payload: %+v", payload)
 	}
 
@@ -310,6 +310,18 @@ func TestCatalogHandler(t *testing.T) {
 	h.ServeHTTP(recArt, httptest.NewRequest(http.MethodGet, "/a/"+id+"/", nil))
 	if recArt.Code != http.StatusOK || !strings.Contains(recArt.Body.String(), "Catalogo Go") {
 		t.Fatalf("/a/<id>/ failed: code=%d body=%q", recArt.Code, recArt.Body.String())
+	}
+
+	// 4) /download con extensión en mayúsculas y 404 en /a/<inexistente>
+	recDL := httptest.NewRecorder()
+	h.ServeHTTP(recDL, httptest.NewRequest(http.MethodGet, "/download/"+strings.ToUpper(id)+".SNAP", nil))
+	if recDL.Code != http.StatusOK {
+		t.Fatalf("/download uppercase failed: code=%d", recDL.Code)
+	}
+	rec404 := httptest.NewRecorder()
+	h.ServeHTTP(rec404, httptest.NewRequest(http.MethodGet, "/a/deadbeef", nil))
+	if rec404.Code != http.StatusNotFound {
+		t.Fatalf("/a/deadbeef code=%d, want 404", rec404.Code)
 	}
 }
 

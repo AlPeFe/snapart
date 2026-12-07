@@ -474,11 +474,12 @@ class SnapartTestCase(unittest.TestCase):
             dl = urllib.request.urlopen(f"{base}/download/{art_id}.snap").read()
             self.assertTrue(dl.startswith(b"PK\x03\x04"))
 
-            # Path traversal en /a/ rechazado con 404
-            with self.assertRaises(urllib.error.HTTPError) as ctx:
-                urllib.request.urlopen(f"{base}/a/../../etc/passwd")
-            self.assertEqual(ctx.exception.code, 404)
-            ctx.exception.close()
+            # Path traversal y /a/<inexistente> rechazados con 404
+            for bad_url in (f"{base}/a/../../etc/passwd", f"{base}/a/deadbeef"):
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(bad_url)
+                self.assertEqual(ctx.exception.code, 404)
+                ctx.exception.close()
         finally:
             httpd.shutdown()
             httpd.server_close()

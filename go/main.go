@@ -665,18 +665,17 @@ func handler(a *Artifact, opts ...serverOpts) http.Handler {
 // ---------------------------------------------------------------- catálogo multi-artefacto
 
 type catalogItem struct {
-	ID           string   `json:"id"`
-	Kind         string   `json:"kind"`
-	URL          string   `json:"url"`
-	Label        string   `json:"label"`
-	Entry        string   `json:"entry"`
-	Created      string   `json:"created"`
-	FilesCount   int      `json:"files_count"`
-	TotalBytes   int64    `json:"total_bytes"`
-	PackedBytes  int64    `json:"packed_bytes"`
-	Tags         []string `json:"tags"`
-	Depth        int      `json:"depth,omitempty"`
-	PreviewImage string   `json:"preview_image"`
+	ID          string   `json:"id"`
+	Kind        string   `json:"kind"`
+	URL         string   `json:"url"`
+	Label       string   `json:"label"`
+	Entry       string   `json:"entry"`
+	Created     string   `json:"created"`
+	FilesCount  int      `json:"files_count"`
+	TotalBytes  int64    `json:"total_bytes"`
+	PackedBytes int64    `json:"packed_bytes"`
+	Tags        []string `json:"tags"`
+	Depth       int      `json:"depth,omitempty"`
 }
 
 type catalogPayload struct {
@@ -689,14 +688,20 @@ type catalogPayload struct {
 	Artifacts        []catalogItem `json:"artifacts"`
 }
 
+type pooledArtifact struct {
+	art     *Artifact
+	refs    int
+	evicted bool
+}
+
 type artifactPool struct {
 	mu    sync.Mutex
 	store string
-	cache map[string]*Artifact
+	cache map[string]*pooledArtifact
 }
 
 func newArtifactPool(store string) *artifactPool {
-	return &artifactPool{store: store, cache: make(map[string]*Artifact)}
+	return &artifactPool{store: store, cache: make(map[string]*pooledArtifact)}
 }
 
 func (p *artifactPool) resolvePath(aid string) string {
@@ -725,59 +730,68 @@ func (p *artifactPool) resolvePath(aid string) string {
 	return ""
 }
 
-func (p *artifactPool) get(aid string) (*Artifact, string, error) {
+func (p *artifactPool) acquire(aid string) (*pooledArtifact, error) {
 	snapPath := p.resolvePath(aid)
 	if snapPath == "" {
-		return nil, "", os.ErrNotExist
+		return nil, os.ErrNotExist
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if a, ok := p.cache[snapPath]; ok {
-		return a, snapPath, nil
+	if entry, ok := p.cache[snapPath]; ok {
+		entry.refs++
+		return entry, nil
 	}
 	a, err := openArtifact(snapPath)
 	if err != nil {
-		return nil, snapPath, err
+		return nil, err
 	}
 	if len(p.cache) >= 24 {
 		for k, old := range p.cache {
-			old.Reader.Close()
+			old.evicted = true
 			delete(p.cache, k)
+			if old.refs == 0 {
+				old.art.Reader.Close()
+			}
 			break
 		}
 	}
-	p.cache[snapPath] = a
-	return a, snapPath, nil
+	entry := &pooledArtifact{art: a, refs: 1}
+	p.cache[snapPath] = entry
+	return entry, nil
+}
+
+func (p *artifactPool) release(entry *pooledArtifact) {
+	if entry == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	entry.refs--
+	if entry.refs <= 0 && entry.evicted {
+		entry.art.Reader.Close()
+	}
 }
 
 func (p *artifactPool) closeAll() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for k, a := range p.cache {
-		a.Reader.Close()
+	for k, entry := range p.cache {
+		entry.evicted = true
 		delete(p.cache, k)
+		if entry.refs == 0 {
+			entry.art.Reader.Close()
+		}
 	}
 }
 
-func pickPreviewImage(files []File) string {
-	fallback := ""
-	for _, f := range files {
-		pl := strings.ToLower(f.Path)
-		if !(strings.HasSuffix(pl, ".jpg") || strings.HasSuffix(pl, ".jpeg") ||
-			strings.HasSuffix(pl, ".png") || strings.HasSuffix(pl, ".webp")) {
-			continue
-		}
-		if fallback == "" {
-			fallback = f.Path
-		}
-		if f.Bytes >= 4096 && !strings.Contains(pl, "favicon") &&
-			!strings.Contains(pl, "/unit/") && !strings.Contains(pl, "/icon") &&
-			!strings.Contains(pl, "144.png") && !strings.Contains(pl, "default.jpg") &&
-			!strings.Contains(pl, "default_pic") {
-			return f.Path
-		}
+func readManifestOnly(snapPath string) (Manifest, error) {
+	a, err := openArtifact(snapPath)
+	if err != nil {
+		return Manifest{}, err
 	}
-	return fallback
+	m := a.Manifest
+	a.Reader.Close()
+	return m, nil
 }
 
 func (p *artifactPool) buildCatalog() catalogPayload {
@@ -789,12 +803,25 @@ func (p *artifactPool) buildCatalog() catalogPayload {
 		if err != nil || fi.IsDir() {
 			continue
 		}
-		id := strings.TrimSuffix(filepath.Base(mpath), ".snap")
-		a, _, err := p.get(id)
-		if err != nil {
-			continue
+		stem := strings.TrimSuffix(filepath.Base(mpath), ".snap")
+		var m Manifest
+		p.mu.Lock()
+		cached, ok := p.cache[mpath]
+		if ok {
+			m = cached.art.Manifest
 		}
-		m := a.Manifest
+		p.mu.Unlock()
+		if !ok {
+			var err error
+			m, err = readManifestOnly(mpath)
+			if err != nil {
+				continue
+			}
+		}
+		id := m.ID
+		if id == "" {
+			id = stem
+		}
 		packed := fi.Size()
 		totalPacked += packed
 		totalRaw += m.TotalBytes
@@ -803,18 +830,17 @@ func (p *artifactPool) buildCatalog() catalogPayload {
 			tags = []string{}
 		}
 		items = append(items, catalogItem{
-			ID:           m.ID,
-			Kind:         m.Kind,
-			URL:          m.URL,
-			Label:        m.Label,
-			Entry:        m.Entry,
-			Created:      m.Created,
-			FilesCount:   m.FilesCount,
-			TotalBytes:   m.TotalBytes,
-			PackedBytes:  packed,
-			Tags:         tags,
-			Depth:        m.Source.Depth,
-			PreviewImage: pickPreviewImage(m.Files),
+			ID:          id,
+			Kind:        m.Kind,
+			URL:         m.URL,
+			Label:       m.Label,
+			Entry:       m.Entry,
+			Created:     m.Created,
+			FilesCount:  m.FilesCount,
+			TotalBytes:  m.TotalBytes,
+			PackedBytes: packed,
+			Tags:        tags,
+			Depth:       m.Source.Depth,
 		})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Created > items[j].Created })
@@ -863,7 +889,7 @@ func catalogHandler(pool *artifactPool, quiet bool) http.Handler {
 			return
 		}
 		if strings.HasPrefix(p, "/download/") && strings.HasSuffix(strings.ToLower(p), ".snap") {
-			aid := strings.TrimSuffix(strings.TrimPrefix(p, "/download/"), ".snap")
+			aid := p[len("/download/") : len(p)-len(".snap")]
 			snapPath := pool.resolvePath(aid)
 			if snapPath == "" {
 				http.NotFound(w, r)
@@ -886,12 +912,13 @@ func catalogHandler(pool *artifactPool, quiet bool) http.Handler {
 			}
 			aid := rest[:slash]
 			sub := rest[slash+1:]
-			a, _, err := pool.get(aid)
+			entry, err := pool.acquire(aid)
 			if err != nil {
 				http.NotFound(w, r)
 				return
 			}
-			serveArtifactPath(w, r, a, sub, opt)
+			defer pool.release(entry)
+			serveArtifactPath(w, r, entry.art, sub, opt)
 			return
 		}
 		// Fallback por Referer para enlaces raíz absolutos desde /a/<id>/...
@@ -900,8 +927,9 @@ func catalogHandler(pool *artifactPool, quiet bool) http.Handler {
 				rest := strings.TrimPrefix(u.Path, "/a/")
 				if slash := strings.IndexByte(rest, '/'); slash > 0 {
 					aid := rest[:slash]
-					if a, _, err := pool.get(aid); err == nil {
-						serveArtifactPath(w, r, a, strings.TrimPrefix(p, "/"), opt)
+					if entry, err := pool.acquire(aid); err == nil {
+						defer pool.release(entry)
+						serveArtifactPath(w, r, entry.art, strings.TrimPrefix(p, "/"), opt)
 						return
 					}
 				}
@@ -939,7 +967,7 @@ func main() {
 		port        = flag.Int("port", 0, "puerto (0 = uno libre)")
 		bind        = flag.String("bind", "127.0.0.1", "interfaz")
 		serveMode   = flag.Bool("serve", false, "modo servidor completo (listado HTML 404 y log)")
-		catalogMode = flag.Bool("catalog", false, "catálogo visual multi-artefacto del store")
+		catalogMode = flag.Bool("catalog", false, "catálogo HTTP multi-artefacto del store")
 		open        = flag.Bool("open", false, "abrir el navegador al arrancar")
 		quiet       = flag.Bool("quiet", false, "sin log de peticiones")
 		ver         = flag.Bool("version", false, "versión")
@@ -982,7 +1010,7 @@ func main() {
 		defer pool.closeAll()
 		h = catalogHandler(pool, *quiet)
 		target = base + "/"
-		fmt.Printf("snapart catálogo visual (%s) en %s [Go]\n", store, target)
+		fmt.Printf("snapart catálogo (%s) en %s [Go]\n", store, target)
 	} else {
 		p, err := resolve(flag.Arg(0))
 		if err != nil {
