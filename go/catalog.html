@@ -1,0 +1,1419 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SnapArt Artifact Explorer — Catálogo de Orbes</title>
+<style>
+  :root {
+    --font-ui: "Segoe UI", "Tahoma", "Trebuchet MS", "Verdana", system-ui, sans-serif;
+    --font-mono: "Consolas", "Lucida Console", "Courier New", ui-monospace, monospace;
+    --glass-border: rgba(255, 255, 255, 0.78);
+    --glass-outer: rgba(12, 58, 114, 0.62);
+    --aero-blue: #1877d2;
+    --aero-cyan: #48c9ff;
+    --aero-green: #58cc2a;
+    --ink: #0f2947;
+    --ink-muted: #3c5f82;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    font-family: var(--font-ui);
+    font-size: 13px;
+    color: var(--ink);
+    user-select: none;
+    overflow-x: hidden;
+  }
+
+  /* Fondo de escritorio Frutiger Aero: cielo azul brillante, pradera curva y bokeh */
+  body {
+    background:
+      radial-gradient(ellipse 90% 55% at 18% 8%, rgba(255,255,255,0.68) 0%, rgba(255,255,255,0) 60%),
+      radial-gradient(circle 280px at 84% 16%, rgba(162,244,255,0.65) 0%, rgba(162,244,255,0) 70%),
+      radial-gradient(circle 220px at 12% 72%, rgba(125,240,130,0.45) 0%, rgba(125,240,130,0) 70%),
+      linear-gradient(180deg, #0b5cc2 0%, #1d8ae6 32%, #6fd4ff 64%, #b9f3ff 74%, #67d64c 78%, #2fa030 100%);
+    background-attachment: fixed;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 18px 16px 26px;
+  }
+
+  .aero-backdrop {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    overflow: hidden;
+  }
+
+  .bubble {
+    position: absolute;
+    border-radius: 50%;
+    background: radial-gradient(circle at 32% 28%, rgba(255,255,255,0.92), rgba(180,238,255,0.28) 55%, rgba(255,255,255,0.08) 80%, rgba(255,255,255,0.48) 100%);
+    border: 1px solid rgba(255,255,255,0.55);
+    box-shadow: inset 0 -6px 14px rgba(10, 120, 210, 0.22), 0 4px 16px rgba(10, 80, 160, 0.14);
+    animation: floatBubble 16s ease-in-out infinite;
+  }
+  .b1 { width: 92px; height: 92px; left: 5%; top: 14%; animation-delay: 0s; }
+  .b2 { width: 54px; height: 54px; left: 13%; top: 24%; animation-delay: -4s; }
+  .b3 { width: 120px; height: 120px; right: 6%; top: 10%; animation-delay: -7s; }
+  .b4 { width: 42px; height: 42px; right: 16%; top: 28%; animation-delay: -2s; }
+  .b5 { width: 70px; height: 70px; left: 8%; bottom: 10%; animation-delay: -10s; }
+  .b6 { width: 84px; height: 84px; right: 10%; bottom: 14%; animation-delay: -5s; }
+
+  @keyframes floatBubble {
+    0%, 100% { transform: translateY(0) scale(1); }
+    50% { transform: translateY(-16px) scale(1.03); }
+  }
+
+  /* Ventana principal estilo Windows Vista/7 Aero Glass + Microsoft Classic */
+  .window {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    max-width: 1120px;
+    border-radius: 10px;
+    padding: 6px;
+    background:
+      linear-gradient(180deg,
+        rgba(230, 247, 255, 0.82) 0%,
+        rgba(170, 218, 252, 0.68) 14%,
+        rgba(122, 186, 240, 0.56) 52%,
+        rgba(164, 224, 255, 0.72) 100%);
+    border: 1px solid var(--glass-outer);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,0.95),
+      inset 0 0 0 1px rgba(255,255,255,0.45),
+      0 20px 55px rgba(4, 38, 86, 0.45),
+      0 2px 6px rgba(4, 38, 86, 0.35);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  /* Barra de título Aero */
+  .titlebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 6px 7px 8px;
+    gap: 10px;
+  }
+
+  .title-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-shadow: 0 0 8px rgba(255,255,255,0.95), 0 1px 0 rgba(255,255,255,0.85);
+    font-weight: 700;
+    font-size: 13.5px;
+    color: #07284f;
+  }
+
+  .app-orb-icon {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at 35% 24%, #ffffff 0%, #a4f3ff 26%, #1888ec 62%, #083d82 100%);
+    border: 1px solid rgba(255,255,255,0.85);
+    box-shadow: 0 1px 4px rgba(0, 45, 100, 0.5), inset 0 -3px 5px rgba(80, 240, 170, 0.65);
+    position: relative;
+    flex: 0 0 auto;
+  }
+  .app-orb-icon::after {
+    content: "";
+    position: absolute;
+    left: 4px; top: 2px; right: 4px; height: 8px;
+    border-radius: 50%;
+    background: linear-gradient(180deg, rgba(255,255,255,0.92), rgba(255,255,255,0.05));
+  }
+
+  .win-controls {
+    display: flex;
+    gap: 2px;
+  }
+  .win-btn {
+    width: 28px;
+    height: 20px;
+    border-radius: 4px;
+    border: 1px solid rgba(24, 64, 110, 0.55);
+    background: linear-gradient(180deg, rgba(255,255,255,0.9) 0%, rgba(206,232,252,0.75) 48%, rgba(154,199,238,0.8) 52%, rgba(208,236,255,0.9) 100%);
+    color: #12365e;
+    font-size: 11px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.95);
+    cursor: default;
+  }
+  .win-btn.close {
+    width: 42px;
+    background: linear-gradient(180deg, #f8a298 0%, #de5a4b 48%, #b92b1d 52%, #e06a5c 100%);
+    color: #fff;
+    border-color: #7c1c12;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+  }
+
+  /* Cuerpo interior de la ventana */
+  .window-inner {
+    background: #eef6fc;
+    border: 1px solid #5987b5;
+    border-radius: 5px;
+    overflow: hidden;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.9);
+  }
+
+  /* Barra de menús clásica tipo Microsoft Office/Explorer 2000-Vista */
+  .menubar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 3px 10px;
+    background: linear-gradient(180deg, #f8fbff 0%, #e4effa 50%, #d4e6f7 51%, #e8f2fc 100%);
+    border-bottom: 1px solid #a8c4df;
+    font-size: 12px;
+    gap: 10px;
+  }
+  .menu-items {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .menu-item {
+    padding: 2px 8px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    color: #163759;
+  }
+  .menu-item:hover, .menu-item.active {
+    background: linear-gradient(180deg, #ffffff 0%, #d8ecff 50%, #b5dbff 51%, #d9eeff 100%);
+    border-color: #79addc;
+  }
+
+  /* Barra de herramientas glossy Aero */
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    background: linear-gradient(180deg, #e7f4ff 0%, #c6e3fb 49%, #acd5f8 50%, #cde7fc 100%);
+    border-bottom: 1px solid #7ea9d1;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.9);
+  }
+
+  .vista-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 16px;
+    border: 1px solid #4c83b8;
+    background: linear-gradient(180deg, #ffffff 0%, #dcefff 48%, #b4dcff 52%, #e0f3ff 100%);
+    color: #0b3460;
+    font-family: var(--font-ui);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(10, 50, 100, 0.2);
+    transition: filter 0.14s, transform 0.1s;
+    text-decoration: none;
+  }
+  .vista-btn:hover {
+    filter: brightness(1.06);
+    box-shadow: inset 0 1px 0 #fff, 0 0 8px rgba(72, 201, 255, 0.75);
+  }
+  .vista-btn:active { transform: translateY(1px); }
+  .vista-btn.active {
+    border-color: #1b65ad;
+    background: linear-gradient(180deg, #74cbff 0%, #2c96eb 48%, #1073cf 52%, #3ca6f4 100%);
+    color: #fff;
+    text-shadow: 0 1px 1px rgba(0, 35, 80, 0.6);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.65), 0 0 10px rgba(32, 148, 243, 0.55);
+  }
+  .vista-btn.green {
+    border-color: #2c7f19;
+    background: linear-gradient(180deg, #a6f279 0%, #57ca2d 48%, #35a812 52%, #68db3c 100%);
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(12, 68, 5, 0.75);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.72), 0 2px 6px rgba(30, 120, 20, 0.35);
+  }
+
+  .search-wrap {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .search-box {
+    width: 220px;
+    padding: 5px 11px 5px 28px;
+    border-radius: 14px;
+    border: 1px solid #6b9bc7;
+    background: #ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%234678a8' stroke-width='2.5'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") 8px center no-repeat;
+    font-family: var(--font-ui);
+    font-size: 12px;
+    color: #0e2e50;
+    box-shadow: inset 0 1px 3px rgba(20, 70, 120, 0.2), 0 1px 0 rgba(255,255,255,0.9);
+    outline: none;
+  }
+  .search-box:focus {
+    border-color: #1d87e4;
+    box-shadow: inset 0 1px 3px rgba(20, 70, 120, 0.2), 0 0 6px rgba(45, 175, 255, 0.7);
+  }
+
+  .sort-select {
+    padding: 4px 8px;
+    border-radius: 12px;
+    border: 1px solid #6b9bc7;
+    background: linear-gradient(180deg, #fff 0%, #e4f2ff 100%);
+    color: #0e2e50;
+    font-family: var(--font-ui);
+    font-size: 12px;
+  }
+
+  /* Barra de tags estilo cápsulas Aqua */
+  .tagbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 6px 12px;
+    background: linear-gradient(180deg, #f3f9ff 0%, #e3f0fc 100%);
+    border-bottom: 1px solid #bcd4ea;
+    font-size: 11.5px;
+  }
+  .tag-pill {
+    padding: 2px 10px;
+    border-radius: 12px;
+    border: 1px solid #8eb6db;
+    background: linear-gradient(180deg, #ffffff 0%, #d9edff 55%, #c5e3ff 100%);
+    color: #164470;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .tag-pill:hover { border-color: #2f8de0; }
+  .tag-pill.active {
+    background: linear-gradient(180deg, #8bf06c 0%, #44bc24 55%, #2f9f13 100%);
+    border-color: #22790e;
+    color: #fff;
+    text-shadow: 0 1px 1px rgba(0,0,0,0.35);
+  }
+
+  /* ESCENARIO DEL SELECTOR DE BOLAS / ORBES */
+  .stage {
+    position: relative;
+    min-height: 330px;
+    padding: 24px 20px 26px;
+    background:
+      radial-gradient(ellipse 80% 55% at 50% 10%, rgba(255,255,255,0.92) 0%, rgba(215,242,255,0.55) 45%, rgba(164,218,252,0.35) 100%),
+      linear-gradient(180deg, #d7f1ff 0%, #b5e4ff 58%, #9ad2f7 66%, #e7f7ff 68%, #c7e8fb 100%);
+    border-bottom: 1px solid #8fb8dc;
+    overflow: hidden;
+  }
+
+  /* Horizonte reflectante clásico Frutiger Aero */
+  .stage-horizon {
+    position: absolute;
+    left: 0; right: 0; top: 66%;
+    height: 2px;
+    background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,0.95) 50%, rgba(255,255,255,0));
+    pointer-events: none;
+  }
+
+  .stage-title {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+    color: #104274;
+    font-size: 12px;
+  }
+  .stage-hint {
+    background: rgba(255,255,255,0.68);
+    border: 1px solid rgba(110, 165, 215, 0.6);
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 11px;
+    color: #1c4c7a;
+  }
+
+  /* Carrusel 3D de bolas */
+  .orb-carousel-wrap {
+    position: relative;
+    height: 255px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .carousel-arrow {
+    position: absolute;
+    top: 44%;
+    transform: translateY(-50%);
+    z-index: 20;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 1px solid #3c79b3;
+    background: radial-gradient(circle at 35% 28%, #ffffff 0%, #cde9ff 45%, #5eb0f2 85%, #2b7bc4 100%);
+    color: #08335e;
+    font-size: 17px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: inset 0 2px 3px rgba(255,255,255,0.95), 0 4px 12px rgba(10, 60, 120, 0.35);
+    display: grid;
+    place-items: center;
+    transition: transform 0.14s, filter 0.14s;
+  }
+  .carousel-arrow:hover { transform: translateY(-50%) scale(1.08); filter: brightness(1.08); }
+  .carousel-arrow:active { transform: translateY(-50%) scale(0.96); }
+  .carousel-arrow.prev { left: 10px; }
+  .carousel-arrow.next { right: 10px; }
+
+  .orb-track {
+    position: relative;
+    width: 100%;
+    height: 100%;
+  }
+
+  .orb-slot {
+    position: absolute;
+    left: 50%;
+    top: 46%;
+    transform-origin: center center;
+    transition: transform 0.38s cubic-bezier(.22,.85,.32,1), opacity 0.3s, filter 0.3s;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+
+  /* La bola cristalina Frutiger Aero */
+  .orb {
+    position: relative;
+    width: 138px;
+    height: 138px;
+    border-radius: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border: 2px solid rgba(255, 255, 255, 0.88);
+    box-shadow:
+      inset 0 12px 22px rgba(255, 255, 255, 0.55),
+      inset 0 -16px 28px rgba(0, 35, 85, 0.42),
+      0 14px 26px rgba(9, 58, 114, 0.34),
+      0 0 0 1px rgba(18, 86, 150, 0.35);
+    transition: box-shadow 0.25s, transform 0.25s;
+  }
+
+  .orb-slot.selected .orb {
+    box-shadow:
+      inset 0 14px 24px rgba(255, 255, 255, 0.65),
+      inset 0 -16px 30px rgba(0, 38, 92, 0.38),
+      0 0 28px rgba(72, 214, 255, 0.95),
+      0 18px 34px rgba(8, 56, 118, 0.44),
+      0 0 0 2px rgba(255, 255, 255, 0.95);
+  }
+
+  /* Imagen previa dentro de la esfera de cristal */
+  .orb-thumb {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.72;
+    filter: saturate(1.15) contrast(1.04);
+    transform: scale(1.06);
+  }
+
+  /* Tinte cristalino translúcido */
+  .orb-tint {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    mix-blend-mode: hard-light;
+    opacity: 0.55;
+  }
+
+  /* Reflejo glossy superior clásico de los 2000 (Aqua / Vista) */
+  .orb::before {
+    content: "";
+    position: absolute;
+    left: 13%;
+    right: 13%;
+    top: 4%;
+    height: 44%;
+    border-radius: 50% 50% 44% 44% / 60% 60% 35% 35%;
+    background: linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(255,255,255,0.52) 55%, rgba(255,255,255,0.06) 100%);
+    z-index: 4;
+    pointer-events: none;
+  }
+
+  /* Cáustica luminosa inferior */
+  .orb::after {
+    content: "";
+    position: absolute;
+    left: 20%;
+    right: 20%;
+    bottom: 5%;
+    height: 24%;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at center, rgba(210, 255, 255, 0.85) 0%, rgba(160, 245, 255, 0) 75%);
+    z-index: 4;
+    pointer-events: none;
+  }
+
+  .orb-emblem {
+    position: relative;
+    z-index: 3;
+    font-size: 30px;
+    font-weight: 800;
+    color: #ffffff;
+    text-shadow: 0 2px 8px rgba(0, 32, 76, 0.75), 0 0 12px rgba(255,255,255,0.6);
+    letter-spacing: -0.5px;
+    padding: 4px 10px;
+    border-radius: 14px;
+    background: rgba(6, 44, 92, 0.28);
+    backdrop-filter: blur(2px);
+  }
+
+  .orb-size-badge {
+    position: absolute;
+    bottom: 13px;
+    z-index: 5;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #fff;
+    background: rgba(5, 34, 72, 0.62);
+    border: 1px solid rgba(255,255,255,0.55);
+    padding: 1px 8px;
+    border-radius: 10px;
+    text-shadow: 0 1px 1px rgba(0,0,0,0.6);
+  }
+
+  /* Sombra reflectante sobre el suelo de cristal */
+  .orb-shadow {
+    width: 104px;
+    height: 18px;
+    margin-top: 8px;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at center, rgba(16, 78, 138, 0.38) 0%, rgba(16, 78, 138, 0) 72%);
+  }
+
+  .orb-caption {
+    margin-top: 2px;
+    max-width: 164px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #0b335c;
+    text-shadow: 0 1px 0 rgba(255,255,255,0.92);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .orb-sub {
+    font-size: 10.5px;
+    color: #2f5e8a;
+    max-width: 164px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Vista cuadrícula de orbes */
+  .orb-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    gap: 18px 14px;
+    padding: 8px 6px;
+  }
+  .orb-grid .orb-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 12px 8px 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.65);
+    background: linear-gradient(180deg, rgba(255,255,255,0.62) 0%, rgba(210,238,255,0.45) 100%);
+    cursor: pointer;
+    transition: transform 0.14s, box-shadow 0.14s, border-color 0.14s;
+  }
+  .orb-grid .orb-card:hover {
+    transform: translateY(-2px);
+    border-color: #2f96eb;
+    box-shadow: 0 6px 18px rgba(24, 118, 210, 0.24);
+  }
+  .orb-grid .orb-card.selected {
+    border-color: #1676d2;
+    background: linear-gradient(180deg, rgba(255,255,255,0.9) 0%, rgba(188,230,255,0.78) 100%);
+    box-shadow: 0 0 0 2px rgba(72, 201, 255, 0.7), 0 8px 20px rgba(14, 88, 168, 0.28);
+  }
+  .orb-grid .orb { width: 102px; height: 102px; }
+  .orb-grid .orb-emblem { font-size: 22px; }
+
+  /* Vista tabla clásica Windows Explorer */
+  .details-table-wrap {
+    max-height: 265px;
+    overflow: auto;
+    background: #ffffff;
+    border: 1px solid #8cb5da;
+    border-radius: 4px;
+  }
+  table.details-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  table.details-table th {
+    position: sticky;
+    top: 0;
+    text-align: left;
+    padding: 6px 10px;
+    background: linear-gradient(180deg, #f9fcff 0%, #e1eefb 50%, #cde3f7 51%, #e5f1fc 100%);
+    border-bottom: 1px solid #96badc;
+    border-right: 1px solid #c4dbf0;
+    color: #163f69;
+    font-weight: 700;
+  }
+  table.details-table td {
+    padding: 6px 10px;
+    border-bottom: 1px solid #e6f0fa;
+    color: #123454;
+    white-space: nowrap;
+  }
+  table.details-table tr { cursor: pointer; }
+  table.details-table tr:nth-child(even) { background: #f6fbff; }
+  table.details-table tr:hover { background: #e1f1ff; }
+  table.details-table tr.selected {
+    background: linear-gradient(180deg, #cce8ff 0%, #a5d5ff 100%);
+    font-weight: 600;
+  }
+  .mini-dot {
+    display: inline-block;
+    width: 11px; height: 11px;
+    border-radius: 50%;
+    vertical-align: -1px;
+    margin-right: 6px;
+    border: 1px solid rgba(255,255,255,0.85);
+    box-shadow: inset 0 2px 3px rgba(255,255,255,0.8), 0 1px 2px rgba(0,0,0,0.3);
+  }
+
+  /* Panel Inspector inferior estilo Windows Vista Details Pane / Encarta */
+  .inspector {
+    display: grid;
+    grid-template-columns: 1.45fr 1fr;
+    gap: 16px;
+    padding: 14px 16px;
+    background: linear-gradient(180deg, #f7fbff 0%, #e1f0fc 100%);
+    border-bottom: 1px solid #9cbcd9;
+  }
+
+  .insp-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .insp-title {
+    margin: 0;
+    font-size: 16px;
+    color: #09325e;
+  }
+  .insp-url {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: #215b91;
+    word-break: break-all;
+    user-select: text;
+  }
+
+  .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin: 10px 0;
+  }
+  .meta-box {
+    background: rgba(255,255,255,0.8);
+    border: 1px solid #b1cde7;
+    border-radius: 5px;
+    padding: 6px 8px;
+    box-shadow: inset 0 1px 0 #fff;
+  }
+  .meta-k {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #4f759a;
+    font-weight: 700;
+  }
+  .meta-v {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #0d335a;
+    margin-top: 2px;
+    font-family: var(--font-mono);
+    user-select: text;
+  }
+
+  /* Barra de compresión verde brillante estilo Windows Vista */
+  .vista-bar-wrap {
+    margin-top: 8px;
+  }
+  .vista-bar-label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #2d5a84;
+    margin-bottom: 3px;
+  }
+  .vista-bar {
+    height: 14px;
+    border-radius: 7px;
+    background: linear-gradient(180deg, #d7e5f2 0%, #eef5fc 55%, #dce9f5 100%);
+    border: 1px solid #8eb1d1;
+    box-shadow: inset 0 1px 3px rgba(0, 40, 80, 0.2);
+    overflow: hidden;
+  }
+  .vista-bar-fill {
+    height: 100%;
+    border-radius: 6px;
+    background: linear-gradient(180deg, #b6ff94 0%, #4dd629 48%, #27ad0d 52%, #63e53f 100%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.8);
+    transition: width 0.35s ease;
+  }
+
+  .actions-panel {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background: rgba(255,255,255,0.72);
+    border: 1px solid #aecce8;
+    border-radius: 6px;
+    padding: 12px;
+    box-shadow: inset 0 1px 0 #fff;
+  }
+  .action-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .cmd-hint {
+    margin-top: 10px;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: #0d233d;
+    color: #a9e8ff;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    user-select: text;
+    overflow-x: auto;
+    border: 1px solid #2b5a8a;
+  }
+
+  /* Barra de estado clásica */
+  .statusbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5px 12px;
+    background: linear-gradient(180deg, #e7f2fc 0%, #d3e5f6 100%);
+    font-size: 11.5px;
+    color: #214a72;
+  }
+  .status-led {
+    display: inline-block;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #d8ffbd, #2cc114);
+    box-shadow: 0 0 6px #40e026;
+    margin-right: 5px;
+  }
+
+  /* Modal visor clásico (IE7 / Manifest viewer) */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: rgba(7, 36, 74, 0.56);
+    backdrop-filter: blur(4px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+  }
+  .modal-backdrop.open { display: flex; }
+
+  .modal-win {
+    width: 100%;
+    max-width: 1040px;
+    height: 84vh;
+    display: flex;
+    flex-direction: column;
+    border-radius: 10px;
+    padding: 6px;
+    background: linear-gradient(180deg, rgba(226,245,255,0.92), rgba(132,194,244,0.85));
+    border: 1px solid rgba(10, 56, 110, 0.72);
+    box-shadow: 0 24px 60px rgba(0, 25, 65, 0.55), inset 0 1px 0 #fff;
+  }
+  .modal-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    background: #fff;
+    border: 1px solid #5787b5;
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  .ie-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    background: linear-gradient(180deg, #eff7ff 0%, #cce5fb 50%, #b7daf8 51%, #d6ecfd 100%);
+    border-bottom: 1px solid #8bb4d9;
+  }
+  .ie-address {
+    flex: 1;
+    padding: 4px 10px;
+    border-radius: 12px;
+    border: 1px solid #75a2cc;
+    background: #fff;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: #10355a;
+    user-select: text;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .preview-frame {
+    flex: 1;
+    width: 100%;
+    border: 0;
+    background: #fff;
+  }
+  .manifest-pre {
+    flex: 1;
+    margin: 0;
+    padding: 14px;
+    overflow: auto;
+    background: #0d1f35;
+    color: #d6f3ff;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    user-select: text;
+  }
+
+  .empty-state {
+    padding: 60px 20px;
+    text-align: center;
+    color: #1e4b77;
+  }
+
+  .hidden { display: none !important; }
+
+  @media (max-width: 820px) {
+    .inspector { grid-template-columns: 1fr; }
+    .meta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .search-wrap { margin-left: 0; width: 100%; }
+    .search-box { flex: 1; }
+  }
+</style>
+</head>
+<body>
+  <div class="aero-backdrop" aria-hidden="true">
+    <div class="bubble b1"></div>
+    <div class="bubble b2"></div>
+    <div class="bubble b3"></div>
+    <div class="bubble b4"></div>
+    <div class="bubble b5"></div>
+    <div class="bubble b6"></div>
+  </div>
+
+  <div class="window" role="application" aria-label="SnapArt Artifact Explorer">
+    <div class="titlebar">
+      <div class="title-left">
+        <span class="app-orb-icon"></span>
+        <span>SnapArt Artifact Explorer — Selector de Orbes (.snap)</span>
+      </div>
+      <div class="win-controls" aria-hidden="true">
+        <div class="win-btn">—</div>
+        <div class="win-btn">□</div>
+        <div class="win-btn close">✕</div>
+      </div>
+    </div>
+
+    <div class="window-inner">
+      <div class="menubar">
+        <div class="menu-items">
+          <span class="menu-item active" data-view="carousel">◉ Orbes 3D</span>
+          <span class="menu-item" data-view="grid">⊞ Estantería</span>
+          <span class="menu-item" data-view="details">☰ Detalles</span>
+          <span class="menu-item" id="btnReload">↻ Recargar Store</span>
+        </div>
+        <div id="topCounter" style="color:#2b5984;font-weight:600;">Cargando artefactos…</div>
+      </div>
+
+      <div class="toolbar">
+        <button class="vista-btn active" id="viewCarouselBtn" type="button">◉ Selector de Bolas</button>
+        <button class="vista-btn" id="viewGridBtn" type="button">⊞ Cuadrícula</button>
+        <button class="vista-btn" id="viewDetailsBtn" type="button">☰ Lista Clásica</button>
+
+        <div class="search-wrap">
+          <input class="search-box" id="searchInput" type="search" placeholder="Buscar URL, label, ID o tag…">
+          <select class="sort-select" id="sortSelect" aria-label="Ordenar por">
+            <option value="created">Más recientes</option>
+            <option value="size">Mayor tamaño</option>
+            <option value="files">Más ficheros</option>
+            <option value="name">Nombre A–Z</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="tagbar" id="tagBar">
+        <span style="font-weight:700;color:#275480;">Etiquetas:</span>
+      </div>
+
+      <div class="stage">
+        <div class="stage-horizon"></div>
+        <div class="stage-title">
+          <strong id="stageCaption">Artefactos en el Store</strong>
+          <span class="stage-hint">Usa clic, rueda del ratón o teclas ← → y Enter</span>
+        </div>
+
+        <div id="carouselView" class="orb-carousel-wrap">
+          <button class="carousel-arrow prev" id="btnPrev" type="button" title="Anterior">◀</button>
+          <div class="orb-track" id="orbTrack"></div>
+          <button class="carousel-arrow next" id="btnNext" type="button" title="Siguiente">▶</button>
+        </div>
+
+        <div id="gridView" class="orb-grid hidden"></div>
+
+        <div id="detailsView" class="details-table-wrap hidden">
+          <table class="details-table">
+            <thead>
+              <tr>
+                <th>Artefacto</th>
+                <th>URL</th>
+                <th>Tipo</th>
+                <th>Comprimido</th>
+                <th>Original</th>
+                <th>Ficheros</th>
+                <th>Fecha</th>
+              </tr>
+            </thead>
+            <tbody id="detailsBody"></tbody>
+          </table>
+        </div>
+
+        <div id="emptyState" class="empty-state hidden">
+          <h3>No hay artefactos que coincidan</h3>
+          <p>Crea uno con <code>snapart create &lt;url&gt; --depth 2</code> o limpia el filtro.</p>
+        </div>
+      </div>
+
+      <div class="inspector" id="inspector">
+        <div>
+          <div class="insp-head">
+            <span class="app-orb-icon" id="inspDot" style="width:28px;height:28px;"></span>
+            <div>
+              <h2 class="insp-title" id="inspTitle">—</h2>
+              <div class="insp-url" id="inspUrl">—</div>
+            </div>
+          </div>
+
+          <div class="meta-grid">
+            <div class="meta-box"><div class="meta-k">ID</div><div class="meta-v" id="inspId">—</div></div>
+            <div class="meta-box"><div class="meta-k">Tamaño .snap</div><div class="meta-v" id="inspPacked">—</div></div>
+            <div class="meta-box"><div class="meta-k">Ficheros</div><div class="meta-v" id="inspFiles">—</div></div>
+            <div class="meta-box"><div class="meta-k">Capturado</div><div class="meta-v" id="inspDate">—</div></div>
+          </div>
+
+          <div class="vista-bar-wrap">
+            <div class="vista-bar-label">
+              <span>Compresión ZIP Deflate</span>
+              <span id="inspRatio">—</span>
+            </div>
+            <div class="vista-bar"><div class="vista-bar-fill" id="inspBarFill" style="width:0%"></div></div>
+          </div>
+        </div>
+
+        <div class="actions-panel">
+          <div>
+            <div style="font-weight:700;color:#144370;margin-bottom:8px;">Acciones del artefacto</div>
+            <div class="action-buttons">
+              <a class="vista-btn green" id="btnOpenTab" href="#" target="_blank" rel="noopener">▶ Abrir Web</a>
+              <button class="vista-btn" id="btnPreviewModal" type="button">◉ Vista Previa Aquí</button>
+              <button class="vista-btn" id="btnManifest" type="button">☰ Manifest</button>
+              <a class="vista-btn" id="btnDownload" href="#">↓ Descargar .snap</a>
+            </div>
+            <div id="inspTags" style="margin-top:9px;display:flex;gap:5px;flex-wrap:wrap;"></div>
+          </div>
+          <div class="cmd-hint" id="inspCmd">snapart serve —</div>
+        </div>
+      </div>
+
+      <div class="statusbar">
+        <div><span class="status-led"></span><span id="statusStore">Store: —</span></div>
+        <div id="statusSummary">—</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal visor estilo navegador clásico / manifest -->
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal-win">
+      <div class="titlebar">
+        <div class="title-left">
+          <span class="app-orb-icon"></span>
+          <span id="modalTitle">Visor de Artefacto</span>
+        </div>
+        <div class="win-controls">
+          <button class="win-btn close" id="btnCloseModal" type="button" style="cursor:pointer;">✕</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="ie-bar">
+          <a class="vista-btn green" id="modalExternal" href="#" target="_blank" rel="noopener">↗ Pestaña nueva</a>
+          <div class="ie-address" id="modalAddr">about:blank</div>
+        </div>
+        <iframe class="preview-frame" id="previewFrame" title="Vista previa del artefacto"></iframe>
+        <pre class="manifest-pre hidden" id="manifestPre"></pre>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const PALETTES = [
+    ["#73e8ff", "#1786e8", "#073b82"], // Aero Sapphire
+    ["#9bff7a", "#3ec621", "#14630c"], // MSN Emerald
+    ["#7dfff0", "#11b5b8", "#08536b"], // Aqua Lagoon
+    ["#ffe27a", "#f09018", "#8a3c06"], // Amber Glass
+    ["#d5a6ff", "#8249e0", "#3a157d"], // Crystal Amethyst
+    ["#ff9ec2", "#e4457b", "#7a1439"], // Ruby Berry
+  ];
+
+  let allArtifacts = [];
+  let filtered = [];
+  let selectedIdx = 0;
+  let currentView = "carousel";
+  let activeTag = "";
+  let catalogMeta = {};
+
+  const $ = (id) => document.getElementById(id);
+
+  function human(bytes) {
+    let n = Number(bytes || 0);
+    for (const unit of ["B", "KB", "MB", "GB", "TB"]) {
+      if (Math.abs(n) < 1024 || unit === "TB") {
+        return unit === "B" ? `${n.toFixed(0)} ${unit}` : `${n.toFixed(1)} ${unit}`;
+      }
+      n /= 1024;
+    }
+    return `${n.toFixed(1)} TB`;
+  }
+
+  function paletteFor(art) {
+    let h = 0;
+    const s = art.id || art.url || "";
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return PALETTES[h % PALETTES.length];
+  }
+
+  function hostOf(url) {
+    try { return new URL(url).hostname; } catch { return url || "local"; }
+  }
+
+  function displayName(art) {
+    if (art.label) return art.label;
+    return hostOf(art.url);
+  }
+
+  function monogram(art) {
+    const h = hostOf(art.url).replace(/^www\./, "");
+    const parts = h.split(".").filter(Boolean);
+    const word = parts[0] || "SN";
+    return word.slice(0, 2).toUpperCase();
+  }
+
+  function entryHref(art) {
+    const entry = (art.entry || "").replace(/^\/+/, "");
+    return entry ? `/a/${art.id}/${encodeURI(entry)}` : `/a/${art.id}/`;
+  }
+
+  function orbStyle(art) {
+    const [c1, c2, c3] = paletteFor(art);
+    return `radial-gradient(circle at 32% 24%, ${c1} 0%, ${c2} 54%, ${c3} 100%)`;
+  }
+
+  function buildOrbElement(art) {
+    const orb = document.createElement("div");
+    orb.className = "orb";
+    orb.style.background = orbStyle(art);
+
+    if (art.preview_image) {
+      const img = document.createElement("img");
+      img.className = "orb-thumb";
+      img.loading = "lazy";
+      img.alt = "";
+      img.src = `/a/${art.id}/${encodeURI(art.preview_image)}`;
+      img.onerror = () => img.remove();
+      orb.appendChild(img);
+    }
+
+    const tint = document.createElement("div");
+    tint.className = "orb-tint";
+    tint.style.background = orbStyle(art);
+    orb.appendChild(tint);
+
+    const emb = document.createElement("div");
+    emb.className = "orb-emblem";
+    emb.textContent = monogram(art);
+    orb.appendChild(emb);
+
+    const badge = document.createElement("div");
+    badge.className = "orb-size-badge";
+    badge.textContent = human(art.packed_bytes);
+    orb.appendChild(badge);
+    return orb;
+  }
+
+  function renderTags() {
+    const counts = new Map();
+    for (const a of allArtifacts) {
+      for (const t of (a.tags || [])) counts.set(t, (counts.get(t) || 0) + 1);
+    }
+    const bar = $("tagBar");
+    bar.innerHTML = `<span style="font-weight:700;color:#275480;">Etiquetas:</span>`;
+    const allPill = document.createElement("button");
+    allPill.type = "button";
+    allPill.className = "tag-pill" + (activeTag === "" ? " active" : "");
+    allPill.textContent = `Todos (${allArtifacts.length})`;
+    allPill.onclick = () => { activeTag = ""; applyFilter(); };
+    bar.appendChild(allPill);
+
+    for (const [tag, cnt] of [...counts.entries()].sort()) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tag-pill" + (activeTag === tag ? " active" : "");
+      btn.textContent = `${tag} (${cnt})`;
+      btn.onclick = () => { activeTag = activeTag === tag ? "" : tag; applyFilter(); };
+      bar.appendChild(btn);
+    }
+  }
+
+  function applyFilter() {
+    const q = $("searchInput").value.trim().toLowerCase();
+    const sort = $("sortSelect").value;
+    const prevId = filtered[selectedIdx]?.id;
+
+    filtered = allArtifacts.filter((a) => {
+      if (activeTag && !(a.tags || []).includes(activeTag)) return false;
+      if (!q) return true;
+      const hay = [a.id, a.url, a.label, a.kind, ...(a.tags || [])].join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+
+    filtered.sort((a, b) => {
+      if (sort === "size") return (b.packed_bytes || 0) - (a.packed_bytes || 0);
+      if (sort === "files") return (b.files_count || 0) - (a.files_count || 0);
+      if (sort === "name") return displayName(a).localeCompare(displayName(b));
+      return String(b.created || "").localeCompare(String(a.created || ""));
+    });
+
+    const keep = prevId ? filtered.findIndex((a) => a.id === prevId) : 0;
+    selectedIdx = keep >= 0 ? keep : 0;
+    renderTags();
+    renderAll();
+  }
+
+  function renderCarousel() {
+    const track = $("orbTrack");
+    track.innerHTML = "";
+    const n = filtered.length;
+    filtered.forEach((art, idx) => {
+      let rel = idx - selectedIdx;
+      if (n > 2) {
+        if (rel > n / 2) rel -= n;
+        if (rel < -n / 2) rel += n;
+      }
+      const abs = Math.abs(rel);
+      const slot = document.createElement("div");
+      slot.className = "orb-slot" + (idx === selectedIdx ? " selected" : "");
+
+      const x = rel * 172;
+      const y = abs === 0 ? -12 : Math.min(28, abs * 14);
+      const scale = abs === 0 ? 1.15 : Math.max(0.56, 0.88 - abs * 0.14);
+      const opacity = abs > 3 ? 0 : Math.max(0.28, 1 - abs * 0.22);
+
+      slot.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px) scale(${scale})`;
+      slot.style.zIndex = String(10 - Math.min(9, Math.round(abs)));
+      slot.style.opacity = String(opacity);
+      slot.style.pointerEvents = abs > 3 ? "none" : "auto";
+
+      slot.appendChild(buildOrbElement(art));
+
+      const shadow = document.createElement("div");
+      shadow.className = "orb-shadow";
+      slot.appendChild(shadow);
+
+      const cap = document.createElement("div");
+      cap.className = "orb-caption";
+      cap.textContent = displayName(art);
+      slot.appendChild(cap);
+
+      const sub = document.createElement("div");
+      sub.className = "orb-sub";
+      sub.textContent = `${art.files_count || 0} fich · ${hostOf(art.url)}`;
+      slot.appendChild(sub);
+
+      slot.onclick = () => {
+        if (idx === selectedIdx) openPreview(art);
+        else { selectedIdx = idx; renderAll(); }
+      };
+      slot.ondblclick = () => window.open(entryHref(art), "_blank", "noopener");
+      track.appendChild(slot);
+    });
+  }
+
+  function renderGrid() {
+    const grid = $("gridView");
+    grid.innerHTML = "";
+    filtered.forEach((art, idx) => {
+      const card = document.createElement("div");
+      card.className = "orb-card" + (idx === selectedIdx ? " selected" : "");
+      card.appendChild(buildOrbElement(art));
+
+      const cap = document.createElement("div");
+      cap.className = "orb-caption";
+      cap.style.marginTop = "8px";
+      cap.textContent = displayName(art);
+      card.appendChild(cap);
+
+      const sub = document.createElement("div");
+      sub.className = "orb-sub";
+      sub.textContent = `${art.files_count || 0} fich · ${hostOf(art.url)}`;
+      card.appendChild(sub);
+
+      card.onclick = () => { selectedIdx = idx; renderAll(); };
+      card.ondblclick = () => openPreview(art);
+      grid.appendChild(card);
+    });
+  }
+
+  function renderDetails() {
+    const tbody = $("detailsBody");
+    tbody.innerHTML = "";
+    filtered.forEach((art, idx) => {
+      const tr = document.createElement("tr");
+      if (idx === selectedIdx) tr.className = "selected";
+      const [c1, c2] = paletteFor(art);
+      const tdName = document.createElement("td");
+      const dot = document.createElement("span");
+      dot.className = "mini-dot";
+      dot.style.background = `radial-gradient(circle at 35% 30%, ${c1}, ${c2})`;
+      tdName.appendChild(dot);
+      tdName.appendChild(document.createTextNode(displayName(art)));
+
+      const cols = [
+        art.url || "local",
+        art.kind || "-",
+        human(art.packed_bytes),
+        human(art.total_bytes),
+        String(art.files_count || 0),
+        String(art.created || "").slice(0, 16).replace("T", " "),
+      ];
+      tr.appendChild(tdName);
+      for (const val of cols) {
+        const td = document.createElement("td");
+        td.textContent = val;
+        tr.appendChild(td);
+      }
+      tr.onclick = () => { selectedIdx = idx; renderAll(); };
+      tr.ondblclick = () => openPreview(art);
+      tbody.appendChild(tr);
+    });
+  }
+
+  function renderInspector() {
+    const art = filtered[selectedIdx];
+    const insp = $("inspector");
+    if (!art) {
+      insp.classList.add("hidden");
+      return;
+    }
+    insp.classList.remove("hidden");
+    $("inspDot").style.background = orbStyle(art);
+    $("inspTitle").textContent = displayName(art);
+    $("inspUrl").textContent = art.url || "local";
+    $("inspId").textContent = (art.id || "").slice(0, 12);
+    $("inspPacked").textContent = human(art.packed_bytes);
+    $("inspFiles").textContent = `${art.files_count || 0} (${art.kind || "site"})`;
+    $("inspDate").textContent = String(art.created || "").slice(0, 16).replace("T", " ");
+
+    const raw = Math.max(1, art.total_bytes || 0);
+    const packed = art.packed_bytes || 0;
+    const pct = Math.min(100, Math.round((packed * 100) / raw));
+    const saved = Math.max(0, 100 - pct);
+    $("inspRatio").textContent = `${human(packed)} de ${human(raw)} (${pct}% · ahorra ${saved}%)`;
+    $("inspBarFill").style.width = `${Math.max(4, pct)}%`;
+
+    $("btnOpenTab").href = entryHref(art);
+    $("btnDownload").href = `/download/${art.id}.snap`;
+    $("btnPreviewModal").onclick = () => openPreview(art);
+    $("btnManifest").onclick = () => openManifest(art);
+    $("inspCmd").textContent = `snapart serve ${art.id.slice(0, 12)}  # o: snapart get ${art.id.slice(0, 12)} ./salida`;
+
+    const tagsEl = $("inspTags");
+    tagsEl.innerHTML = "";
+    const depthBadge = art.depth ? [`nivel ${art.depth}`] : [];
+    for (const t of [...depthBadge, ...(art.tags || [])]) {
+      const sp = document.createElement("span");
+      sp.className = "tag-pill";
+      sp.textContent = t;
+      sp.style.cursor = "default";
+      tagsEl.appendChild(sp);
+    }
+  }
+
+  function renderAll() {
+    const hasItems = filtered.length > 0;
+    $("emptyState").classList.toggle("hidden", hasItems);
+    $("carouselView").classList.toggle("hidden", !hasItems || currentView !== "carousel");
+    $("gridView").classList.toggle("hidden", !hasItems || currentView !== "grid");
+    $("detailsView").classList.toggle("hidden", !hasItems || currentView !== "details");
+
+    $("topCounter").textContent = `${filtered.length} de ${allArtifacts.length} artefactos`;
+    $("stageCaption").textContent = hasItems
+      ? `Orbe ${selectedIdx + 1} de ${filtered.length} — ${displayName(filtered[selectedIdx])}`
+      : "Sin artefactos";
+
+    if (hasItems) {
+      if (currentView === "carousel") renderCarousel();
+      else if (currentView === "grid") renderGrid();
+      else renderDetails();
+    }
+    renderInspector();
+  }
+
+  function setView(view) {
+    currentView = view;
+    $("viewCarouselBtn").classList.toggle("active", view === "carousel");
+    $("viewGridBtn").classList.toggle("active", view === "grid");
+    $("viewDetailsBtn").classList.toggle("active", view === "details");
+    document.querySelectorAll(".menu-item[data-view]").forEach((el) => {
+      el.classList.toggle("active", el.dataset.view === view);
+    });
+    renderAll();
+  }
+
+  function step(delta) {
+    if (!filtered.length) return;
+    selectedIdx = (selectedIdx + delta + filtered.length) % filtered.length;
+    renderAll();
+  }
+
+  function openPreview(art) {
+    const href = entryHref(art);
+    $("modalTitle").textContent = `Vista previa — ${displayName(art)} (${art.id.slice(0, 12)})`;
+    $("modalAddr").textContent = `${location.origin}${href}`;
+    $("modalExternal").href = href;
+    $("manifestPre").classList.add("hidden");
+    $("previewFrame").classList.remove("hidden");
+    $("previewFrame").src = href;
+    $("modalBackdrop").classList.add("open");
+  }
+
+  async function openManifest(art) {
+    const href = `/a/${art.id}/__snapart`;
+    $("modalTitle").textContent = `Manifest — ${art.id.slice(0, 12)}.snap`;
+    $("modalAddr").textContent = `${location.origin}${href}`;
+    $("modalExternal").href = href;
+    $("previewFrame").classList.add("hidden");
+    $("previewFrame").src = "about:blank";
+    $("manifestPre").classList.remove("hidden");
+    $("manifestPre").textContent = "Cargando manifest.json…";
+    $("modalBackdrop").classList.add("open");
+    try {
+      const r = await fetch(href);
+      $("manifestPre").textContent = await r.text();
+    } catch (e) {
+      $("manifestPre").textContent = `Error: ${e}`;
+    }
+  }
+
+  function closeModal() {
+    $("modalBackdrop").classList.remove("open");
+    $("previewFrame").src = "about:blank";
+  }
+
+  async function loadCatalog() {
+    try {
+      const resp = await fetch("/__snapart/catalog.json", { cache: "no-store" });
+      const data = await resp.json();
+      catalogMeta = data;
+      allArtifacts = data.artifacts || [];
+      $("statusStore").textContent = `Store: ${data.store || "local"}`;
+      $("statusSummary").textContent =
+        `${data.count || allArtifacts.length} artefactos · ${human(data.total_packed_bytes)} en disco (${human(data.total_raw_bytes)} sin comprimir) · Motor: ${data.engine || "snapart"}`;
+      applyFilter();
+    } catch (err) {
+      $("topCounter").textContent = "Error cargando catálogo";
+      $("statusSummary").textContent = String(err);
+    }
+  }
+
+  $("viewCarouselBtn").onclick = () => setView("carousel");
+  $("viewGridBtn").onclick = () => setView("grid");
+  $("viewDetailsBtn").onclick = () => setView("details");
+  document.querySelectorAll(".menu-item[data-view]").forEach((el) => {
+    el.onclick = () => setView(el.dataset.view);
+  });
+  $("btnReload").onclick = () => loadCatalog();
+  $("btnPrev").onclick = () => step(-1);
+  $("btnNext").onclick = () => step(1);
+  $("searchInput").oninput = () => applyFilter();
+  $("sortSelect").onchange = () => applyFilter();
+  $("btnCloseModal").onclick = closeModal;
+  $("modalBackdrop").onclick = (e) => { if (e.target === $("modalBackdrop")) closeModal(); };
+
+  $("carouselView").addEventListener("wheel", (e) => {
+    if (!filtered.length) return;
+    e.preventDefault();
+    step(e.deltaY > 0 || e.deltaX > 0 ? 1 : -1);
+  }, { passive: false });
+
+  window.addEventListener("keydown", (e) => {
+    if ($("modalBackdrop").classList.contains("open")) {
+      if (e.key === "Escape") closeModal();
+      return;
+    }
+    if (document.activeElement === $("searchInput")) return;
+    if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
+    else if (e.key === "Enter" && filtered[selectedIdx]) { openPreview(filtered[selectedIdx]); }
+  });
+
+  loadCatalog();
+})();
+</script>
+</body>
+</html>

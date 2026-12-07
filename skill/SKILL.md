@@ -83,7 +83,11 @@ Depth presets (`--depth`):
 ## Workflow 2 — Fast HTTP serving (serve / view / open)
 
 ```bash
-# Fast server (Go snapview --serve when installed, else Python; default port 8790):
+# Visual multi-artifact catalog (Frutiger Aero orb selector serving all .snap files):
+scripts/snapserve --catalog [--port 8790] [--open]
+scripts/snapart catalog [--port 8790] [--bind 127.0.0.1] [--open] [--python]
+
+# Fast server for a single artifact (Go snapview --serve when installed, else Python; default port 8790):
 scripts/snapserve <ref>                          # http://127.0.0.1:8790
 scripts/snapserve <ref> --port 0 --bind 127.0.0.1
 scripts/snapserve <ref> --bind 0.0.0.0 --port 8790 --quiet

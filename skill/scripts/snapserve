@@ -8,11 +8,12 @@ set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 use_python=0
+is_catalog=0
 for arg in "$@"; do
-    if [ "$arg" = "--python" ]; then
-        use_python=1
-        break
-    fi
+    case "$arg" in
+        --python)  use_python=1 ;;
+        --catalog) is_catalog=1 ;;
+    esac
 done
 
 if [ "$use_python" = 0 ]; then
@@ -30,19 +31,36 @@ if [ "$use_python" = 0 ]; then
         sv=$(command -v snapview)
     fi
     if [ -n "$sv" ]; then
-        # Puerto por defecto 8790 para igualar `snapart serve`, salvo que se indique otro.
+        # Puerto por defecto 8790 para igualar `snapart serve` / `catalog`, salvo que se indique otro.
         has_port=0
         for arg in "$@"; do
             case "$arg" in
                 --port|-port|--port=*|-port=*) has_port=1; break ;;
             esac
         done
-        if [ "$has_port" = 1 ]; then
+        if [ "$is_catalog" = 1 ]; then
+            if [ "$has_port" = 1 ]; then
+                exec "$sv" "$@"
+            else
+                exec "$sv" --port 8790 "$@"
+            fi
+        elif [ "$has_port" = 1 ]; then
             exec "$sv" --serve "$@"
         else
             exec "$sv" --serve --port 8790 "$@"
         fi
     fi
+fi
+
+if [ "$is_catalog" = 1 ]; then
+    # quitar --catalog al delegar al subcomando `snapart catalog`
+    args=""
+    for arg in "$@"; do
+        [ "$arg" = "--catalog" ] && continue
+        args="$args $arg"
+    done
+    # shellcheck disable=SC2086
+    exec "$here/snapart" catalog $args
 fi
 
 exec "$here/snapart" serve "$@"

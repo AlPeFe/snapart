@@ -10,6 +10,7 @@ package main
 import (
 	"archive/zip"
 	"context"
+	_ "embed"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -31,9 +32,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
+
+//go:embed catalog.html
+var catalogHTML []byte
 
 const version = "1.0.0"
 
@@ -46,16 +51,21 @@ type File struct {
 }
 
 type Manifest struct {
-	Schema     string `json:"schema"`
-	ID         string `json:"id"`
-	IDAlgo     string `json:"id_algo"`
-	Kind       string `json:"kind"`
-	URL        string `json:"url"`
-	Entry      string `json:"entry"`
-	Created    string `json:"created"`
-	Files      []File `json:"files"`
-	FilesCount int    `json:"files_count"`
-	TotalBytes int64  `json:"total_bytes"`
+	Schema     string   `json:"schema"`
+	ID         string   `json:"id"`
+	IDAlgo     string   `json:"id_algo"`
+	Kind       string   `json:"kind"`
+	URL        string   `json:"url"`
+	Label      string   `json:"label"`
+	Entry      string   `json:"entry"`
+	Created    string   `json:"created"`
+	Files      []File   `json:"files"`
+	FilesCount int      `json:"files_count"`
+	TotalBytes int64    `json:"total_bytes"`
+	Tags       []string `json:"tags"`
+	Source     struct {
+		Depth int `json:"depth"`
+	} `json:"source"`
 }
 
 type Artifact struct {
@@ -505,14 +515,131 @@ func (sr *statusRecorder) WriteHeader(code int) {
 	sr.ResponseWriter.WriteHeader(code)
 }
 
+func serveArtifactPath(w http.ResponseWriter, r *http.Request, a *Artifact, rel string, opt serverOpts) {
+	cacheControl := "public, max-age=600"
+	if opt.ServeMode {
+		cacheControl = "public, max-age=3600"
+	}
+	rel = strings.Trim(rel, "/")
+	w.Header().Set("Server", "snapview/"+version)
+
+	if rel == "__snapart" || rel == "__snapart/manifest.json" || rel == "manifest.json" {
+		if a.Manifest.ID != "" {
+			etag := `"` + a.Manifest.ID + `"`
+			w.Header().Set("ETag", etag)
+			if etagMatches(r.Header.Get("If-None-Match"), etag) {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Length", fmt.Sprint(len(a.Raw)))
+		if r.Method != http.MethodHead {
+			w.Write(a.Raw)
+		}
+		return
+	}
+
+	name := guessMember(a, rel)
+	if name == "" {
+		code := http.StatusNotFound
+		if opt.ServeMode && rel == "" {
+			code = http.StatusOK
+		}
+		if opt.ServeMode {
+			body := renderIndexHTML(a)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+			w.WriteHeader(code)
+			if r.Method != http.MethodHead {
+				io.WriteString(w, body)
+			}
+			return
+		}
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "404 · no está en el artefacto: /%s\n\n", rel)
+		for _, f := range a.Manifest.Files {
+			sb.WriteString(f.Path)
+			sb.WriteByte('\n')
+		}
+		body := sb.String()
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		if r.Method != http.MethodHead {
+			io.WriteString(w, body)
+		}
+		return
+	}
+
+	f := a.Index[name]
+	gzipEligible := canServeRawGzip(f)
+	useGzip := gzipEligible && acceptsGzip(r)
+	if gzipEligible {
+		w.Header().Add("Vary", "Accept-Encoding")
+	}
+
+	if sha, ok := a.Hashes[name]; ok {
+		etag := `"` + sha + `"`
+		if useGzip {
+			etag = `"` + sha + `-gzip"`
+		}
+		w.Header().Set("ETag", etag)
+		if etagMatches(r.Header.Get("If-None-Match"), etag) {
+			w.Header().Set("Cache-Control", cacheControl)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+
+	if useGzip {
+		var raw io.Reader
+		if r.Method != http.MethodHead {
+			var err error
+			raw, err = f.OpenRaw()
+			if err != nil {
+				http.Error(w, "no se pudo leer el miembro comprimido", http.StatusInternalServerError)
+				return
+			}
+		}
+		w.Header().Set("Content-Type", contentType(name))
+		w.Header().Set("Cache-Control", cacheControl)
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Length", fmt.Sprint(f.CompressedSize64+18))
+		if r.Method == http.MethodHead {
+			return
+		}
+		if err := writeRawGzipBody(w, raw, f); err != nil {
+			log.Printf("aviso: fallo sirviendo gzip %s: %v", name, err)
+		}
+		return
+	}
+
+	var rc io.ReadCloser
+	if r.Method != http.MethodHead {
+		var err error
+		rc, err = f.Open()
+		if err != nil {
+			http.Error(w, "no se pudo descomprimir", http.StatusInternalServerError)
+			return
+		}
+		defer rc.Close()
+	}
+	w.Header().Set("Content-Type", contentType(name))
+	w.Header().Set("Cache-Control", cacheControl)
+	w.Header().Set("Content-Length", fmt.Sprint(f.UncompressedSize64))
+	if r.Method == http.MethodHead {
+		return
+	}
+	n, _ := io.Copy(w, rc)
+	if n != int64(f.UncompressedSize64) {
+		log.Printf("aviso: %s servido incompleto (%d/%d)", name, n, f.UncompressedSize64)
+	}
+}
+
 func handler(a *Artifact, opts ...serverOpts) http.Handler {
 	var opt serverOpts
 	if len(opts) > 0 {
 		opt = opts[0]
-	}
-	cacheControl := "public, max-age=600"
-	if opt.ServeMode {
-		cacheControl = "public, max-age=3600"
 	}
 
 	mux := http.NewServeMux()
@@ -522,124 +649,267 @@ func handler(a *Artifact, opts ...serverOpts) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		rel := strings.Trim(r.URL.Path, "/")
-		w.Header().Set("Server", "snapview/"+version)
-
-		if rel == "__snapart" || rel == "__snapart/manifest.json" || rel == "manifest.json" {
-			etag := ""
-			if a.Manifest.ID != "" {
-				etag = `"` + a.Manifest.ID + `"`
-				w.Header().Set("ETag", etag)
-				if etagMatches(r.Header.Get("If-None-Match"), etag) {
-					w.WriteHeader(http.StatusNotModified)
-					return
-				}
-			}
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.Header().Set("Content-Length", fmt.Sprint(len(a.Raw)))
-			if r.Method != http.MethodHead {
-				w.Write(a.Raw)
-			}
-			return
-		}
-
-		name := guessMember(a, rel)
-		if name == "" {
-			code := http.StatusNotFound
-			if opt.ServeMode && rel == "" {
-				code = http.StatusOK
-			}
-			if opt.ServeMode {
-				body := renderIndexHTML(a)
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				w.Header().Set("Content-Length", fmt.Sprint(len(body)))
-				w.WriteHeader(code)
-				if r.Method != http.MethodHead {
-					io.WriteString(w, body)
-				}
-				return
-			}
-			var sb strings.Builder
-			fmt.Fprintf(&sb, "404 · no está en el artefacto: /%s\n\n", rel)
-			for _, f := range a.Manifest.Files {
-				sb.WriteString(f.Path)
-				sb.WriteByte('\n')
-			}
-			body := sb.String()
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(http.StatusNotFound)
-			if r.Method != http.MethodHead {
-				io.WriteString(w, body)
-			}
-			return
-		}
-
-		f := a.Index[name]
-		gzipEligible := canServeRawGzip(f)
-		useGzip := gzipEligible && acceptsGzip(r)
-		if gzipEligible {
-			w.Header().Add("Vary", "Accept-Encoding")
-		}
-
-		if sha, ok := a.Hashes[name]; ok {
-			etag := `"` + sha + `"`
-			if useGzip {
-				etag = `"` + sha + `-gzip"`
-			}
-			w.Header().Set("ETag", etag)
-			if etagMatches(r.Header.Get("If-None-Match"), etag) {
-				w.Header().Set("Cache-Control", cacheControl)
-				w.WriteHeader(http.StatusNotModified)
-				return
-			}
-		}
-
-		if useGzip {
-			var raw io.Reader
-			if r.Method != http.MethodHead {
-				var err error
-				raw, err = f.OpenRaw()
-				if err != nil {
-					http.Error(w, "no se pudo leer el miembro comprimido", http.StatusInternalServerError)
-					return
-				}
-			}
-			w.Header().Set("Content-Type", contentType(name))
-			w.Header().Set("Cache-Control", cacheControl)
-			w.Header().Set("Content-Encoding", "gzip")
-			w.Header().Set("Content-Length", fmt.Sprint(f.CompressedSize64+18))
-			if r.Method == http.MethodHead {
-				return
-			}
-			if err := writeRawGzipBody(w, raw, f); err != nil {
-				log.Printf("aviso: fallo sirviendo gzip %s: %v", name, err)
-			}
-			return
-		}
-
-		var rc io.ReadCloser
-		if r.Method != http.MethodHead {
-			var err error
-			rc, err = f.Open()
-			if err != nil {
-				http.Error(w, "no se pudo descomprimir", http.StatusInternalServerError)
-				return
-			}
-			defer rc.Close()
-		}
-		w.Header().Set("Content-Type", contentType(name))
-		w.Header().Set("Cache-Control", cacheControl)
-		w.Header().Set("Content-Length", fmt.Sprint(f.UncompressedSize64))
-		if r.Method == http.MethodHead {
-			return
-		}
-		n, _ := io.Copy(w, rc)
-		if n != int64(f.UncompressedSize64) {
-			log.Printf("aviso: %s servido incompleto (%d/%d)", name, n, f.UncompressedSize64)
-		}
+		serveArtifactPath(w, r, a, r.URL.Path, opt)
 	})
 
 	if opt.ServeMode && !opt.Quiet {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			mux.ServeHTTP(rec, r)
+			log.Printf("%s %s %s %d", r.RemoteAddr, r.Method, r.URL.RequestURI(), rec.status)
+		})
+	}
+	return mux
+}
+
+// ---------------------------------------------------------------- catálogo multi-artefacto
+
+type catalogItem struct {
+	ID           string   `json:"id"`
+	Kind         string   `json:"kind"`
+	URL          string   `json:"url"`
+	Label        string   `json:"label"`
+	Entry        string   `json:"entry"`
+	Created      string   `json:"created"`
+	FilesCount   int      `json:"files_count"`
+	TotalBytes   int64    `json:"total_bytes"`
+	PackedBytes  int64    `json:"packed_bytes"`
+	Tags         []string `json:"tags"`
+	Depth        int      `json:"depth,omitempty"`
+	PreviewImage string   `json:"preview_image"`
+}
+
+type catalogPayload struct {
+	Schema           string        `json:"schema"`
+	Store            string        `json:"store"`
+	Engine           string        `json:"engine"`
+	Count            int           `json:"count"`
+	TotalPackedBytes int64         `json:"total_packed_bytes"`
+	TotalRawBytes    int64         `json:"total_raw_bytes"`
+	Artifacts        []catalogItem `json:"artifacts"`
+}
+
+type artifactPool struct {
+	mu    sync.Mutex
+	store string
+	cache map[string]*Artifact
+}
+
+func newArtifactPool(store string) *artifactPool {
+	return &artifactPool{store: store, cache: make(map[string]*Artifact)}
+}
+
+func (p *artifactPool) resolvePath(aid string) string {
+	clean := strings.ToLower(strings.TrimSpace(aid))
+	if len(clean) < 4 || len(clean) > 64 || !isHex(clean) {
+		return ""
+	}
+	if len(clean) == 64 {
+		cand := filepath.Join(p.store, "objects", clean[:2], clean+".snap")
+		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+			return cand
+		}
+		return ""
+	}
+	matches, _ := filepath.Glob(filepath.Join(p.store, "objects", "*", "*.snap"))
+	var hits []string
+	for _, m := range matches {
+		name := strings.TrimSuffix(filepath.Base(m), ".snap")
+		if strings.HasPrefix(name, clean) {
+			hits = append(hits, m)
+		}
+	}
+	if len(hits) == 1 {
+		return hits[0]
+	}
+	return ""
+}
+
+func (p *artifactPool) get(aid string) (*Artifact, string, error) {
+	snapPath := p.resolvePath(aid)
+	if snapPath == "" {
+		return nil, "", os.ErrNotExist
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if a, ok := p.cache[snapPath]; ok {
+		return a, snapPath, nil
+	}
+	a, err := openArtifact(snapPath)
+	if err != nil {
+		return nil, snapPath, err
+	}
+	if len(p.cache) >= 24 {
+		for k, old := range p.cache {
+			old.Reader.Close()
+			delete(p.cache, k)
+			break
+		}
+	}
+	p.cache[snapPath] = a
+	return a, snapPath, nil
+}
+
+func (p *artifactPool) closeAll() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for k, a := range p.cache {
+		a.Reader.Close()
+		delete(p.cache, k)
+	}
+}
+
+func pickPreviewImage(files []File) string {
+	fallback := ""
+	for _, f := range files {
+		pl := strings.ToLower(f.Path)
+		if !(strings.HasSuffix(pl, ".jpg") || strings.HasSuffix(pl, ".jpeg") ||
+			strings.HasSuffix(pl, ".png") || strings.HasSuffix(pl, ".webp")) {
+			continue
+		}
+		if fallback == "" {
+			fallback = f.Path
+		}
+		if f.Bytes >= 4096 && !strings.Contains(pl, "favicon") &&
+			!strings.Contains(pl, "/unit/") && !strings.Contains(pl, "/icon") &&
+			!strings.Contains(pl, "144.png") && !strings.Contains(pl, "default.jpg") &&
+			!strings.Contains(pl, "default_pic") {
+			return f.Path
+		}
+	}
+	return fallback
+}
+
+func (p *artifactPool) buildCatalog() catalogPayload {
+	matches, _ := filepath.Glob(filepath.Join(p.store, "objects", "*", "*.snap"))
+	items := make([]catalogItem, 0, len(matches))
+	var totalPacked, totalRaw int64
+	for _, mpath := range matches {
+		fi, err := os.Stat(mpath)
+		if err != nil || fi.IsDir() {
+			continue
+		}
+		id := strings.TrimSuffix(filepath.Base(mpath), ".snap")
+		a, _, err := p.get(id)
+		if err != nil {
+			continue
+		}
+		m := a.Manifest
+		packed := fi.Size()
+		totalPacked += packed
+		totalRaw += m.TotalBytes
+		tags := m.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		items = append(items, catalogItem{
+			ID:           m.ID,
+			Kind:         m.Kind,
+			URL:          m.URL,
+			Label:        m.Label,
+			Entry:        m.Entry,
+			Created:      m.Created,
+			FilesCount:   m.FilesCount,
+			TotalBytes:   m.TotalBytes,
+			PackedBytes:  packed,
+			Tags:         tags,
+			Depth:        m.Source.Depth,
+			PreviewImage: pickPreviewImage(m.Files),
+		})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Created > items[j].Created })
+	return catalogPayload{
+		Schema:           "snapart/1",
+		Store:            p.store,
+		Engine:           "go",
+		Count:            len(items),
+		TotalPackedBytes: totalPacked,
+		TotalRawBytes:    totalRaw,
+		Artifacts:        items,
+	}
+}
+
+func catalogHandler(pool *artifactPool, quiet bool) http.Handler {
+	opt := serverOpts{ServeMode: true, Quiet: quiet}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		p := r.URL.Path
+		if p == "" || p == "/" || p == "/index.html" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Length", fmt.Sprint(len(catalogHTML)))
+			w.Header().Set("Cache-Control", "no-cache")
+			if r.Method != http.MethodHead {
+				w.Write(catalogHTML)
+			}
+			return
+		}
+		if p == "/__snapart/catalog.json" || p == "/__snapart" {
+			raw, err := json.MarshalIndent(pool.buildCatalog(), "", " ")
+			if err != nil {
+				http.Error(w, "error generando catálogo", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Content-Length", fmt.Sprint(len(raw)))
+			w.Header().Set("Cache-Control", "no-store")
+			if r.Method != http.MethodHead {
+				w.Write(raw)
+			}
+			return
+		}
+		if strings.HasPrefix(p, "/download/") && strings.HasSuffix(strings.ToLower(p), ".snap") {
+			aid := strings.TrimSuffix(strings.TrimPrefix(p, "/download/"), ".snap")
+			snapPath := pool.resolvePath(aid)
+			if snapPath == "" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(snapPath)))
+			http.ServeFile(w, r, snapPath)
+			return
+		}
+		if strings.HasPrefix(p, "/a/") {
+			rest := strings.TrimPrefix(p, "/a/")
+			slash := strings.IndexByte(rest, '/')
+			if slash < 0 {
+				if pool.resolvePath(rest) == "" {
+					http.NotFound(w, r)
+					return
+				}
+				http.Redirect(w, r, "/a/"+rest+"/", http.StatusFound)
+				return
+			}
+			aid := rest[:slash]
+			sub := rest[slash+1:]
+			a, _, err := pool.get(aid)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			serveArtifactPath(w, r, a, sub, opt)
+			return
+		}
+		// Fallback por Referer para enlaces raíz absolutos desde /a/<id>/...
+		if ref := r.Header.Get("Referer"); ref != "" {
+			if u, err := url.Parse(ref); err == nil && strings.HasPrefix(u.Path, "/a/") {
+				rest := strings.TrimPrefix(u.Path, "/a/")
+				if slash := strings.IndexByte(rest, '/'); slash > 0 {
+					aid := rest[:slash]
+					if a, _, err := pool.get(aid); err == nil {
+						serveArtifactPath(w, r, a, strings.TrimPrefix(p, "/"), opt)
+						return
+					}
+				}
+			}
+		}
+		http.NotFound(w, r)
+	})
+	if !quiet {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			mux.ServeHTTP(rec, r)
@@ -666,16 +936,18 @@ func openBrowser(u string) {
 
 func main() {
 	var (
-		port      = flag.Int("port", 0, "puerto (0 = uno libre)")
-		bind      = flag.String("bind", "127.0.0.1", "interfaz")
-		serveMode = flag.Bool("serve", false, "modo servidor completo (listado HTML 404 y log)")
-		open      = flag.Bool("open", false, "abrir el navegador al arrancar")
-		quiet     = flag.Bool("quiet", false, "sin log de peticiones")
-		ver       = flag.Bool("version", false, "versión")
+		port        = flag.Int("port", 0, "puerto (0 = uno libre)")
+		bind        = flag.String("bind", "127.0.0.1", "interfaz")
+		serveMode   = flag.Bool("serve", false, "modo servidor completo (listado HTML 404 y log)")
+		catalogMode = flag.Bool("catalog", false, "catálogo visual multi-artefacto del store")
+		open        = flag.Bool("open", false, "abrir el navegador al arrancar")
+		quiet       = flag.Bool("quiet", false, "sin log de peticiones")
+		ver         = flag.Bool("version", false, "versión")
 	)
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "snapview %s — sirve un .snap sin extraerlo\n\n", version)
-		fmt.Fprintf(os.Stderr, "uso: snapview <id|prefijo|fichero.snap|url> [opciones]\n\n")
+		fmt.Fprintf(os.Stderr, "snapview %s — sirve un .snap (o el catálogo completo) sin extraer\n\n", version)
+		fmt.Fprintf(os.Stderr, "uso: snapview <id|prefijo|fichero.snap|url> [opciones]\n")
+		fmt.Fprintf(os.Stderr, "     snapview --catalog [--port 8790] [--bind 127.0.0.1] [--open]\n\n")
 		flag.PrintDefaults()
 	}
 	// El paquete flag se detiene en el primer argumento posicional, así que
@@ -685,20 +957,10 @@ func main() {
 		fmt.Printf("snapview %s\n", version)
 		return
 	}
-	if flag.NArg() < 1 {
+	if !*catalogMode && flag.NArg() < 1 {
 		flag.Usage()
 		os.Exit(2)
 	}
-
-	p, err := resolve(flag.Arg(0))
-	if err != nil {
-		log.Fatal(err)
-	}
-	a, err := openArtifact(p)
-	if err != nil {
-		log.Fatalf("no puedo abrir %s: %v", p, err)
-	}
-	defer a.Reader.Close()
 
 	ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", *bind, *port))
 	if err != nil {
@@ -710,17 +972,40 @@ func main() {
 		host = "127.0.0.1"
 	}
 	base := fmt.Sprintf("http://%s:%d", host, addr.Port)
-	target := base + "/"
-	if a.Manifest.Entry != "" && a.Manifest.Entry != "index.html" {
-		target = base + "/" + a.Manifest.Entry
-	}
-	if *serveMode {
-		fmt.Printf("snapart sirviendo %s (%s, %d ficheros) en %s [Go]\n", short(a.Manifest.ID),
-			a.Manifest.Kind, len(a.Manifest.Files), base)
-		fmt.Printf("  abre: %s\n", target)
+
+	var h http.Handler
+	var target string
+
+	if *catalogMode {
+		store := storeDir()
+		pool := newArtifactPool(store)
+		defer pool.closeAll()
+		h = catalogHandler(pool, *quiet)
+		target = base + "/"
+		fmt.Printf("snapart catálogo visual (%s) en %s [Go]\n", store, target)
 	} else {
-		fmt.Printf("snapview %s · %s · %d ficheros · %s\n", short(a.Manifest.ID), a.Manifest.Kind,
-			len(a.Manifest.Files), target)
+		p, err := resolve(flag.Arg(0))
+		if err != nil {
+			log.Fatal(err)
+		}
+		a, err := openArtifact(p)
+		if err != nil {
+			log.Fatalf("no puedo abrir %s: %v", p, err)
+		}
+		defer a.Reader.Close()
+		target = base + "/"
+		if a.Manifest.Entry != "" && a.Manifest.Entry != "index.html" {
+			target = base + "/" + a.Manifest.Entry
+		}
+		if *serveMode {
+			fmt.Printf("snapart sirviendo %s (%s, %d ficheros) en %s [Go]\n", short(a.Manifest.ID),
+				a.Manifest.Kind, len(a.Manifest.Files), base)
+			fmt.Printf("  abre: %s\n", target)
+		} else {
+			fmt.Printf("snapview %s · %s · %d ficheros · %s\n", short(a.Manifest.ID), a.Manifest.Kind,
+				len(a.Manifest.Files), target)
+		}
+		h = handler(a, serverOpts{ServeMode: *serveMode, Quiet: *quiet})
 	}
 
 	if *open {
@@ -730,7 +1015,7 @@ func main() {
 		log.SetOutput(io.Discard)
 	}
 	srv := &http.Server{
-		Handler:           handler(a, serverOpts{ServeMode: *serveMode, Quiet: *quiet}),
+		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

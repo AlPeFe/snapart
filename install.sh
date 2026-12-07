@@ -32,6 +32,13 @@ mkdir -p "$BIN_DIR"
 install -m 0755 "$SRC/snapart" "$BIN_DIR/snapart"
 echo "✓ CLI        $BIN_DIR/snapart"
 
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/snapart"
+if [ -f "$SRC/go/catalog.html" ]; then
+  mkdir -p "$DATA_DIR"
+  cp "$SRC/go/catalog.html" "$DATA_DIR/catalog.html"
+  echo "✓ catálogo   $DATA_DIR/catalog.html"
+fi
+
 if [ "$DO_SKILL" = 1 ]; then
   if [ -z "$SKILL_DIRS" ]; then
     for cand in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.hermes/skills" \

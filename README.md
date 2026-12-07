@@ -62,6 +62,7 @@ completo. El `index.json` se reescribe igual, bajo `flock`.
 | `ls [--url U] [--json] [--limit N]` | catálogo |
 | `show <ref>` | manifest completo |
 | `view <ref> [--port 0] [--open]` | servidor mínimo para mirar ya (arranque ~85 ms, 23 MB) |
+| `catalog [--port 8790] [--open]` | catálogo visual multi-artefacto (selector de orbes Frutiger Aero) |
 | `serve <ref> [--port 8790] [--bind 0.0.0.0]` | servidor completo para exponer en red |
 | `open <ref> [--serve]` | extrae a un temporal y abre el navegador; el proceso muere |
 | `get <ref> <dir>` | extrae |
@@ -146,7 +147,6 @@ de ~7 MB, sin dependencias.
 
 ## Límites
 
-- Un artefacto por proceso de servidor (no hay catálogo multi-artefacto todavía).
 - Compresión deflate (ZIP). Un archivo frío puede añadir zstd por fuera.
 - `--kind site` no ejecuta JavaScript: las SPA salen vacías (usar un crawler WARC).
 - Sin cifrado ni firma: lo que sale del host se puede leer tal cual.

@@ -261,6 +261,58 @@ func TestResolveByURLWithPath(t *testing.T) {
 	}
 }
 
+func TestCatalogHandler(t *testing.T) {
+	store := t.TempDir()
+	id := strings.Repeat("d", 64)
+	objDir := filepath.Join(store, "objects", id[:2])
+	if err := os.MkdirAll(objDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	snapTmp := makeTestSnap(t, t.TempDir(), map[string]string{
+		"index.html": "<h1>Catalogo Go</h1>",
+		"cover.png":  strings.Repeat("x", 5000),
+	}, "index.html")
+	rawSnap, err := os.ReadFile(snapTmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(objDir, id+".snap"), rawSnap, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pool := newArtifactPool(store)
+	defer pool.closeAll()
+	h := catalogHandler(pool, true)
+
+	// 1) UI HTML embebida
+	recUI := httptest.NewRecorder()
+	h.ServeHTTP(recUI, httptest.NewRequest(http.MethodGet, "/", nil))
+	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), "SnapArt Artifact Explorer") {
+		t.Fatalf("catalog UI failed: code=%d", recUI.Code)
+	}
+
+	// 2) JSON catálogo
+	recJSON := httptest.NewRecorder()
+	h.ServeHTTP(recJSON, httptest.NewRequest(http.MethodGet, "/__snapart/catalog.json", nil))
+	if recJSON.Code != http.StatusOK {
+		t.Fatalf("catalog.json code=%d", recJSON.Code)
+	}
+	var payload catalogPayload
+	if err := json.Unmarshal(recJSON.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Count != 1 || payload.Artifacts[0].PreviewImage != "cover.png" {
+		t.Fatalf("unexpected catalog payload: %+v", payload)
+	}
+
+	// 3) Servir miembro dentro de /a/<id>/
+	recArt := httptest.NewRecorder()
+	h.ServeHTTP(recArt, httptest.NewRequest(http.MethodGet, "/a/"+id+"/", nil))
+	if recArt.Code != http.StatusOK || !strings.Contains(recArt.Body.String(), "Catalogo Go") {
+		t.Fatalf("/a/<id>/ failed: code=%d body=%q", recArt.Code, recArt.Body.String())
+	}
+}
+
 func TestReorderArgs(t *testing.T) {
 	got := reorderArgs([]string{"2f9879", "--port", "9000", "--open"})
 	want := []string{"--port", "9000", "--open", "2f9879"}

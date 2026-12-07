@@ -443,6 +443,46 @@ class SnapartTestCase(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_catalog_serves_ui_json_artifacts_download_and_blocks_traversal(self):
+        run_cli(self.store, "create", "https://example.com/a", "--kind", "site", "--from-dir", str(self.site), "--label", "ejemplo-a", "--tag", "demo")
+        idx = json.loads((self.store / "index.json").read_text(encoding="utf-8"))["artifacts"]
+        art_id = idx[0]["id"]
+
+        mod = load_snapart_module(self.store)
+        from http.server import ThreadingHTTPServer
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), mod.make_catalog_handler(quiet=True))
+        port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{port}"
+        try:
+            ui = urllib.request.urlopen(base + "/").read().decode("utf-8")
+            self.assertIn("SnapArt Artifact Explorer", ui)
+            self.assertIn("orb-carousel-wrap", ui)
+
+            cat = json.loads(urllib.request.urlopen(base + "/__snapart/catalog.json").read())
+            self.assertEqual(cat["count"], 1)
+            self.assertEqual(cat["artifacts"][0]["id"], art_id)
+            self.assertEqual(cat["artifacts"][0]["label"], "ejemplo-a")
+
+            # Servir contenido del artefacto en /a/<id>/ y su manifest
+            page = urllib.request.urlopen(f"{base}/a/{art_id}/").read()
+            self.assertIn(b"Inicio", page)
+            meta = json.loads(urllib.request.urlopen(f"{base}/a/{art_id}/__snapart").read())
+            self.assertEqual(meta["id"], art_id)
+
+            # Descargar .snap
+            dl = urllib.request.urlopen(f"{base}/download/{art_id}.snap").read()
+            self.assertTrue(dl.startswith(b"PK\x03\x04"))
+
+            # Path traversal en /a/ rechazado con 404
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"{base}/a/../../etc/passwd")
+            self.assertEqual(ctx.exception.code, 404)
+            ctx.exception.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

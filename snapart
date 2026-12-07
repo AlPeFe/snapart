@@ -940,10 +940,13 @@ def find_snapview() -> str | None:
     return None
 
 
-def _exec_snapview(native: str, args, serve_mode: bool = False) -> None:
-    argv = [native, args.ref, "--port", str(args.port), "--bind", args.bind]
-    if serve_mode:
-        argv.append("--serve")
+def _exec_snapview(native: str, args, serve_mode: bool = False, catalog_mode: bool = False) -> None:
+    if catalog_mode:
+        argv = [native, "--catalog", "--port", str(args.port), "--bind", args.bind]
+    else:
+        argv = [native, args.ref, "--port", str(args.port), "--bind", args.bind]
+        if serve_mode:
+            argv.append("--serve")
     if getattr(args, "open", False):
         argv.append("--open")
     if getattr(args, "quiet", False):
@@ -952,6 +955,272 @@ def _exec_snapview(native: str, args, serve_mode: bool = False) -> None:
         import subprocess
         raise SystemExit(subprocess.call(argv))
     os.execv(native, argv)
+
+
+class ZipPool:
+    """Caché LRU de artefactos .snap abiertos para el catálogo multi-artefacto."""
+
+    def __init__(self, max_open: int = 24):
+        self.max_open = max_open
+        self.lock = threading.Lock()
+        self.items: dict[str, tuple[float, ZipSnapshot]] = {}
+
+    def get(self, path: Path) -> ZipSnapshot:
+        key = str(path)
+        mt = path.stat().st_mtime
+        with self.lock:
+            entry = self.items.get(key)
+            if entry and entry[0] == mt:
+                # mover al final (LRU)
+                del self.items[key]
+                self.items[key] = entry
+                return entry[1]
+            zf = zipfile.ZipFile(path)
+            manifest = json.loads(zf.read("manifest.json"))
+            names = {i.filename: i for i in zf.infolist()}
+            snap = ZipSnapshot(zf, manifest, names)
+            self.items[key] = (mt, snap)
+            while len(self.items) > self.max_open:
+                oldest = next(iter(self.items))
+                del self.items[oldest]
+            return snap
+
+
+POOL = ZipPool()
+
+_PREVIEW_IMG_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+_SKIP_PREVIEW_HINTS = ("favicon", "/unit/", "/icon", "144.png", "default.jpg", "default_pic")
+
+
+def _pick_preview_image(files: list[dict]) -> str:
+    """Elige una imagen representativa dentro del .snap para el interior del orbe."""
+    fallback = ""
+    for f in files:
+        p = f.get("path") or ""
+        pl = p.lower()
+        sz = f.get("bytes") or 0
+        if not any(pl.endswith(ext) for ext in _PREVIEW_IMG_EXTS):
+            continue
+        if not fallback:
+            fallback = p
+        if sz >= 4096 and not any(h in pl for h in _SKIP_PREVIEW_HINTS):
+            return p
+    return fallback
+
+
+def _resolve_store_artifact(aid: str) -> Path | None:
+    clean = aid.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{4,64}", clean):
+        return None
+    if len(clean) == 64:
+        p = object_path(clean)
+        return p if p.is_file() else None
+    if not OBJECTS.is_dir():
+        return None
+    hits = [p for p in OBJECTS.rglob("*.snap") if p.stem.startswith(clean)]
+    return hits[0] if len(hits) == 1 else None
+
+
+_CATALOG_FALLBACK_HTML = """<!doctype html><meta charset=utf-8><title>SnapArt Catálogo</title>
+<style>body{font:13px Tahoma,Segoe UI,sans-serif;background:linear-gradient(180deg,#1b7ad8,#8be2ff 65%,#5cc93d);min-height:100vh;margin:0;padding:24px;color:#0b3158}
+.win{max-width:900px;margin:auto;background:rgba(240,250,255,.9);border:2px solid #2a70b5;border-radius:10px;padding:18px;box-shadow:0 16px 40px rgba(0,40,90,.35)}
+.orbs{display:flex;flex-wrap:wrap;gap:18px;margin-top:16px}.orb{width:128px;text-align:center;text-decoration:none;color:#0b3158}
+.ball{width:96px;height:96px;margin:auto;border-radius:50%;background:radial-gradient(circle at 30% 25%,#fff,#55c8ff 35%,#1472cc 75%,#09397a);border:2px solid #fff;box-shadow:0 10px 20px rgba(0,40,90,.35);display:grid;place-items:center;color:#fff;font-weight:700}</style>
+<div class=win><h1>SnapArt Catálogo</h1><div id=out class=orbs>Cargando…</div></div>
+<script>fetch('/__snapart/catalog.json').then(r=>r.json()).then(d=>{out.innerHTML=(d.artifacts||[]).map(a=>`<a class=orb href="/a/${a.id}/${encodeURI(a.entry||'')}"><div class=ball>${(a.label||a.id).slice(0,4)}</div><div>${a.label||a.url}</div></a>`).join('')||'Store vacío';});</script>"""
+
+
+def _load_catalog_html() -> bytes:
+    here = Path(__file__).resolve().parent
+    for cand in (here / "go" / "catalog.html", here / "catalog.html", _xdg("data", "snapart") / "catalog.html"):
+        if cand.is_file():
+            try:
+                return cand.read_bytes()
+            except OSError:
+                pass
+    return _CATALOG_FALLBACK_HTML.encode("utf-8")
+
+
+def build_catalog_payload(engine: str = "python") -> dict:
+    ensure_store()
+    artifacts = []
+    total_packed = 0
+    total_raw = 0
+    for p in sorted(OBJECTS.rglob("*.snap")):
+        try:
+            snap = POOL.get(p)
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            continue
+        m = snap.manifest
+        packed = p.stat().st_size
+        raw = int(m.get("total_bytes") or 0)
+        total_packed += packed
+        total_raw += raw
+        src = m.get("source") if isinstance(m.get("source"), dict) else {}
+        artifacts.append({
+            "id": m.get("id") or p.stem,
+            "kind": m.get("kind") or "site",
+            "url": m.get("url") or "local",
+            "label": m.get("label") or "",
+            "entry": m.get("entry") or "",
+            "created": m.get("created") or "",
+            "files_count": int(m.get("files_count") or len(m.get("files") or [])),
+            "total_bytes": raw,
+            "packed_bytes": packed,
+            "tags": m.get("tags") or [],
+            "depth": src.get("depth"),
+            "preview_image": _pick_preview_image(m.get("files") or []),
+        })
+    artifacts.sort(key=lambda i: i.get("created") or "", reverse=True)
+    return {
+        "schema": SCHEMA,
+        "store": str(STORE),
+        "engine": engine,
+        "count": len(artifacts),
+        "total_packed_bytes": total_packed,
+        "total_raw_bytes": total_raw,
+        "artifacts": artifacts,
+    }
+
+
+def make_catalog_handler(quiet: bool = False):
+    from http.server import BaseHTTPRequestHandler
+    import mimetypes
+
+    class CatalogHandler(BaseHTTPRequestHandler):
+        server_version = f"snapart/{VERSION}"
+
+        def log_message(self, fmt, *args):
+            if not quiet:
+                sys.stderr.write(f"{self.address_string()} {fmt % args}\n")
+
+        def _guess_type(self, name: str) -> str:
+            ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+                ctype += "; charset=utf-8"
+            return ctype
+
+        def _serve_artifact(self, aid: str, rel: str, head_only: bool = False):
+            path = _resolve_store_artifact(aid)
+            if not path:
+                return self.send_error(404, "artefacto no encontrado")
+            try:
+                c = POOL.get(path)
+            except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+                return self.send_error(500, "artefacto ilegible")
+            rel = rel.strip("/")
+            if rel in ("__snapart", "__snapart/manifest.json", "manifest.json"):
+                body = json.dumps(c.manifest, ensure_ascii=False, indent=1).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(body)
+                return
+            member = guess_member(c, rel)
+            info = c.names.get(member) if member else None
+            if not info:
+                return self.send_error(404, "no está en el artefacto")
+            file_sha = next((f.get("sha256") for f in c.manifest.get("files", []) if f.get("path") == member), None)
+            if file_sha:
+                etag = f'"{file_sha}"'
+                if self.headers.get("If-None-Match") == etag:
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.end_headers()
+                    return
+            data = b"" if head_only else c.zf.read(member)
+            self.send_response(200)
+            self.send_header("Content-Type", self._guess_type(member))
+            self.send_header("Content-Length", str(info.file_size if head_only else len(data)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            if file_sha:
+                self.send_header("ETag", f'"{file_sha}"')
+            self.end_headers()
+            if not head_only:
+                self.wfile.write(data)
+
+        def _handle(self, head_only: bool = False):
+            raw_path = unquote(urlparse(self.path).path)
+            if raw_path in ("", "/", "/index.html"):
+                body = _load_catalog_html()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(body)
+                return
+            if raw_path in ("/__snapart/catalog.json", "/__snapart"):
+                body = json.dumps(build_catalog_payload("python"), ensure_ascii=False, indent=1).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(body)
+                return
+            m_dl = re.fullmatch(r"/download/([0-9a-f]{4,64})\.snap", raw_path.lower())
+            if m_dl:
+                p = _resolve_store_artifact(m_dl.group(1))
+                if not p:
+                    return self.send_error(404)
+                sz = p.stat().st_size
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(sz))
+                self.send_header("Content-Disposition", f'attachment; filename="{p.name}"')
+                self.end_headers()
+                if not head_only:
+                    import shutil
+                    with open(p, "rb") as fh:
+                        shutil.copyfileobj(fh, self.wfile)
+                return
+            m_root = re.fullmatch(r"/a/([0-9a-fA-F]{4,64})", raw_path)
+            if m_root:
+                self.send_response(302)
+                self.send_header("Location", f"/a/{m_root.group(1)}/")
+                self.end_headers()
+                return
+            m_art = re.match(r"^/a/([0-9a-fA-F]{4,64})/(.*)$", raw_path)
+            if m_art:
+                return self._serve_artifact(m_art.group(1), m_art.group(2), head_only=head_only)
+            # Fallback para enlaces raíz absolutos (/files/...) disparados desde /a/<id>/...
+            ref = self.headers.get("Referer") or ""
+            m_ref = re.search(r"/a/([0-9a-fA-F]{4,64})/", urlparse(ref).path)
+            if m_ref:
+                return self._serve_artifact(m_ref.group(1), raw_path.lstrip("/"), head_only=head_only)
+            return self.send_error(404)
+
+        def do_GET(self):
+            self._handle(head_only=False)
+
+        def do_HEAD(self):
+            self._handle(head_only=True)
+
+    return CatalogHandler
+
+
+def cmd_catalog(args) -> None:
+    import webbrowser
+    from http.server import ThreadingHTTPServer
+    native = find_snapview()
+    if native and not getattr(args, "python", False):
+        _exec_snapview(native, args, catalog_mode=True)
+    ensure_store()
+    httpd = ThreadingHTTPServer((args.bind, args.port), make_catalog_handler(quiet=getattr(args, "quiet", False)))
+    actual_port = httpd.server_address[1]
+    url = f"http://{'127.0.0.1' if args.bind in ('0.0.0.0', '') else args.bind}:{actual_port}/"
+    print(f"snapart catálogo visual ({STORE}) en {url}", flush=True)
+    if args.open:
+        threading.Timer(0.3, lambda: webbrowser.open(url)).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nparado", flush=True)
 
 
 def cmd_open(args) -> None:
@@ -1537,6 +1806,14 @@ def main() -> None:
     sv.add_argument("--quiet", action="store_true", help="sin log de peticiones")
     sv.add_argument("--python", action="store_true", help="no delegar en el binario Go")
     sv.set_defaults(func=cmd_serve)
+
+    cat = sub.add_parser("catalog", help="catálogo visual multi-artefacto (orbes Frutiger Aero)")
+    cat.add_argument("--port", type=int, default=8790)
+    cat.add_argument("--bind", default="127.0.0.1")
+    cat.add_argument("--open", action="store_true")
+    cat.add_argument("--quiet", action="store_true", help="sin log de peticiones")
+    cat.add_argument("--python", action="store_true", help="no delegar en el binario Go")
+    cat.set_defaults(func=cmd_catalog)
 
     v = sub.add_parser("view", help="ver un artefacto ya: servidor mínimo, arranque rápido")
     v.add_argument("ref")
