@@ -16,8 +16,10 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -89,28 +91,23 @@ func openArtifact(path string) (*Artifact, error) {
 	return a, nil
 }
 
-func (a *Artifact) member(name string) []byte {
-	f, ok := a.Index[name]
-	if !ok {
-		return nil
-	}
-	rc, err := f.Open()
-	if err != nil {
-		return nil
-	}
-	defer rc.Close()
-	data, err := io.ReadAll(rc)
-	if err != nil {
-		return nil
-	}
-	return data
-}
-
 // ---------------------------------------------------------------- store
+
+func expandUser(v string) string {
+	if v == "~" || strings.HasPrefix(v, "~/") || strings.HasPrefix(v, "~\\") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if v == "~" {
+				return home
+			}
+			return filepath.Join(home, v[2:])
+		}
+	}
+	return v
+}
 
 func configPath() string {
 	if v := os.Getenv("SNAPART_CONFIG"); v != "" {
-		return v
+		return expandUser(v)
 	}
 	if runtime.GOOS == "windows" {
 		if v := os.Getenv("LOCALAPPDATA"); v != "" {
@@ -145,14 +142,10 @@ func configStore() string {
 
 func storeDir() string {
 	if v := os.Getenv("SNAPSTORE"); v != "" {
-		return v
+		return expandUser(v)
 	}
 	if v := configStore(); v != "" {
-		home, _ := os.UserHomeDir()
-		if strings.HasPrefix(v, "~/") {
-			v = filepath.Join(home, v[2:])
-		}
-		return v
+		return expandUser(v)
 	}
 	if v := os.Getenv("XDG_DATA_HOME"); v != "" {
 		return filepath.Join(v, "snapart", "store")
@@ -169,58 +162,107 @@ func storeDir() string {
 	return filepath.Join(home, ".local", "share", "snapart", "store")
 }
 
-func slug(s string) string {
+// foldASCII aproxima NFKD + encode("ascii", "ignore") de Python para diacríticos latinos.
+func foldASCII(r rune) (rune, bool) {
+	if r < 128 {
+		return r, true
+	}
+	switch r {
+	case 'á', 'à', 'â', 'ä', 'ã', 'å', 'Á', 'À', 'Â', 'Ä', 'Ã', 'Å':
+		return 'a', true
+	case 'é', 'è', 'ê', 'ë', 'É', 'È', 'Ê', 'Ë':
+		return 'e', true
+	case 'í', 'ì', 'î', 'ï', 'Í', 'Ì', 'Î', 'Ï':
+		return 'i', true
+	case 'ó', 'ò', 'ô', 'ö', 'õ', 'Ó', 'Ò', 'Ô', 'Ö', 'Õ':
+		return 'o', true
+	case 'ú', 'ù', 'û', 'ü', 'Ú', 'Ù', 'Û', 'Ü':
+		return 'u', true
+	case 'ñ', 'Ñ':
+		return 'n', true
+	case 'ç', 'Ç':
+		return 'c', true
+	case 'ý', 'ÿ', 'Ý', 'Ÿ':
+		return 'y', true
+	default:
+		return 0, false
+	}
+}
+
+func slug(s string, maxLen int) string {
 	var b strings.Builder
 	prevDash := false
-	for _, r := range strings.ToLower(s) {
-		switch {
-		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
-			b.WriteRune(r)
+	for _, r := range s {
+		a, ok := foldASCII(r)
+		if !ok {
+			continue
+		}
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if (a >= 'a' && a <= 'z') || (a >= '0' && a <= '9') {
+			b.WriteRune(a)
 			prevDash = false
-		default:
-			if !prevDash {
-				b.WriteByte('-')
-				prevDash = true
-			}
+		} else if !prevDash {
+			b.WriteByte('-')
+			prevDash = true
 		}
 	}
 	out := strings.Trim(b.String(), "-")
+	if len(out) > maxLen {
+		out = strings.TrimRight(out[:maxLen], "-")
+	}
 	if out == "" {
 		return "snap"
-	}
-	if len(out) > 90 {
-		out = out[:90]
 	}
 	return out
 }
 
-func urlKey(u string) string {
-	if !strings.Contains(u, "://") {
-		u = "https://" + u
+func urlKey(raw string) string {
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
 	}
-	rest := u[strings.Index(u, "://")+3:]
-	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
-		rest = rest[:i]
+	parsed, err := url.Parse(raw)
+	host := "desconocido"
+	var urlPath string
+	if err == nil {
+		if h := strings.ToLower(parsed.Hostname()); h != "" {
+			host = h
+		}
+		urlPath = parsed.EscapedPath()
 	}
-	host := slug(rest)
-	return host
+	parts := []string{slug(host, 60)}
+	for _, seg := range strings.Split(urlPath, "/") {
+		if seg != "" {
+			parts = append(parts, slug(seg, 60))
+		}
+	}
+	key := strings.Join(parts, "-")
+	if len(key) > 90 {
+		key = key[:90]
+	}
+	if key == "" {
+		return slug(host, 60)
+	}
+	return key
 }
 
 // resolve acepta un .snap, un id/prefijo o una URL (vía refs/<slug>/latest.id).
 func resolve(ref string) (string, error) {
-	if fi, err := os.Stat(ref); err == nil && !fi.IsDir() {
-		return ref, nil
+	cand := expandUser(strings.TrimSpace(ref))
+	if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+		return cand, nil
 	}
 	store := storeDir()
 
-	if strings.Contains(ref, "://") || (strings.Contains(ref, ".") && !isHex(ref)) {
-		latest := filepath.Join(store, "refs", urlKey(ref), "latest.id")
+	if strings.Contains(cand, "://") || (strings.Contains(cand, ".") && !isHex(cand)) {
+		latest := filepath.Join(store, "refs", urlKey(cand), "latest.id")
 		if data, err := os.ReadFile(latest); err == nil {
 			return resolve(strings.TrimSpace(string(data)))
 		}
 	}
 
-	clean := strings.ToLower(strings.TrimSpace(ref))
+	clean := strings.ToLower(cand)
 	clean = strings.NewReplacer("-", "", "_", "").Replace(clean)
 	if len(clean) < 4 || !isHex(clean) {
 		return "", fmt.Errorf("no encuentro el artefacto %q", ref)
@@ -257,20 +299,26 @@ func isHex(s string) bool {
 
 // guessMember: exacto, +/index.html, +.html, y sólo la raíz cae a la entry.
 func guessMember(a *Artifact, rel string) string {
+	if rel == "" {
+		if a.Manifest.Entry != "" {
+			if _, ok := a.Index[a.Manifest.Entry]; ok {
+				return a.Manifest.Entry
+			}
+		}
+		if _, ok := a.Index["index.html"]; ok {
+			return "index.html"
+		}
+		return ""
+	}
 	if _, ok := a.Index[rel]; ok {
 		return rel
 	}
 	if _, ok := a.Index[rel+"/index.html"]; ok {
 		return rel + "/index.html"
 	}
-	if !strings.Contains(filepath.Base(rel), ".") {
+	if !strings.Contains(path.Base(rel), ".") {
 		if _, ok := a.Index[rel+".html"]; ok {
 			return rel + ".html"
-		}
-	}
-	if rel == "" && a.Manifest.Entry != "" {
-		if _, ok := a.Index[a.Manifest.Entry]; ok {
-			return a.Manifest.Entry
 		}
 	}
 	return ""
@@ -300,16 +348,17 @@ func contentType(name string) string {
 
 // ---------------------------------------------------------------- servidor
 
-func handler(a *Artifact, started time.Time) http.Handler {
+func handler(a *Artifact) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		rel := strings.Trim(strings.TrimPrefix(r.URL.Path, "/"), "/")
-		rel = strings.TrimSuffix(rel, "/")
+		rel := strings.Trim(r.URL.Path, "/")
 
-		if rel == "__snapart" || rel == "manifest.json" {
+		if rel == "__snapart" || rel == "__snapart/manifest.json" || rel == "manifest.json" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.Header().Set("Content-Length", fmt.Sprint(len(a.Raw)))
-			w.Write(a.Raw)
+			if r.Method != http.MethodHead {
+				w.Write(a.Raw)
+			}
 			return
 		}
 
@@ -390,7 +439,6 @@ func main() {
 		os.Exit(2)
 	}
 
-	t0 := time.Now()
 	path, err := resolve(flag.Arg(0))
 	if err != nil {
 		log.Fatal(err)
@@ -424,7 +472,7 @@ func main() {
 	if *quiet {
 		log.SetOutput(io.Discard)
 	}
-	srv := &http.Server{Handler: handler(a, t0), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: handler(a), ReadHeaderTimeout: 10 * time.Second}
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}

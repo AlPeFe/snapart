@@ -179,6 +179,75 @@ def write_index(items: list[dict]) -> None:
     os.replace(tmp, INDEX)
 
 
+def _is_unsafe_zip_path(name: str) -> bool:
+    """Rechaza rutas absolutas, backslashes, unidades Windows o traversal (..)."""
+    if not name or "\\" in name or name.startswith("/") or re.match(r"^[A-Za-z]:", name):
+        return True
+    parts = [p for p in name.split("/") if p]
+    return not parts or any(p in (".", "..") for p in parts)
+
+
+def _safe_extract_path(dest_root: Path, member: str) -> Path:
+    if _is_unsafe_zip_path(member):
+        die(f"ruta insegura en el artefacto: {member!r}")
+    parts = [p for p in member.split("/") if p]
+    out = (dest_root / Path(*parts)).resolve()
+    try:
+        out.relative_to(dest_root)
+    except ValueError:
+        die(f"ruta fuera de destino en el artefacto: {member!r}")
+    return out
+
+
+def extract_zip(path: Path, dest: Path) -> None:
+    import shutil
+    dest.mkdir(parents=True, exist_ok=True)
+    dest_root = dest.resolve()
+    with zipfile.ZipFile(path) as zf:
+        for info in zf.infolist():
+            if info.filename == "manifest.json" or info.is_dir():
+                continue
+            out = _safe_extract_path(dest_root, info.filename)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info) as src, open(out, "wb") as fh:
+                shutil.copyfileobj(src, fh)
+
+
+def _prune_refs(alive: set[str], dry_run: bool = False) -> None:
+    """Elimina ficheros .id en refs/ que apunten a artefactos ya borrados."""
+    if not REFS.exists() or dry_run:
+        return
+    for ref_dir in sorted(p for p in REFS.iterdir() if p.is_dir()):
+        remaining_stamps: list[Path] = []
+        latest = ref_dir / "latest.id"
+        for id_file in sorted(ref_dir.glob("*.id")):
+            try:
+                ref_id = id_file.read_text(encoding="utf-8").strip()
+            except OSError:
+                continue
+            if id_file.name == "latest.id":
+                continue
+            if ref_id not in alive:
+                id_file.unlink(missing_ok=True)
+            else:
+                remaining_stamps.append(id_file)
+        if latest.exists():
+            try:
+                latest_id = latest.read_text(encoding="utf-8").strip()
+            except OSError:
+                latest_id = ""
+            if latest_id not in alive:
+                if remaining_stamps:
+                    newest = remaining_stamps[-1].read_text(encoding="utf-8").strip()
+                    latest.write_text(newest + "\n", encoding="utf-8")
+                else:
+                    latest.unlink(missing_ok=True)
+        try:
+            ref_dir.rmdir()
+        except OSError:
+            pass
+
+
 def object_path(artifact_id: str) -> Path:
     return OBJECTS / artifact_id[:2] / f"{artifact_id}.snap"
 
@@ -423,23 +492,28 @@ def create(url: str | None, kind: str = "page", level: int = 2, from_dir: str | 
             existed = dest.exists()
             if existed:
                 final_tmp.unlink(missing_ok=True)
+                existing_manifest = read_manifest(dest)
+                packed = dest.stat().st_size
+                pack_sha = sha256_file(dest)
+                entry_src = existing_manifest
             else:
                 os.replace(final_tmp, dest)      # <- atómico
+                entry_src = manifest
             items = read_index()
             items = [i for i in items if i["id"] != artifact_id]
-            entry = {k: manifest[k] for k in
+            entry = {k: entry_src.get(k) for k in
                      ("id", "kind", "url", "label", "entry", "created", "files_count",
                       "total_bytes", "tags")}
             entry["packed_bytes"] = packed
             entry["pack_sha256"] = pack_sha
             items.append(entry)
-            items.sort(key=lambda i: i["created"], reverse=True)
+            items.sort(key=lambda i: i.get("created") or "", reverse=True)
             write_index(items)
             ref = REFS / url_key(url or "local")
             ref.mkdir(parents=True, exist_ok=True)
             stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-            (ref / f"{stamp}.id").write_text(artifact_id + "\n")
-            (ref / "latest.id").write_text(artifact_id + "\n")
+            (ref / f"{stamp}.id").write_text(artifact_id + "\n", encoding="utf-8")
+            (ref / "latest.id").write_text(artifact_id + "\n", encoding="utf-8")
         if not quiet:
             dedupe = "  [ya existía: mismo contenido]" if existed else ""
             print(f"✓ {artifact_id[:12]}  {kind:4s}  {human(packed):>8s} "
@@ -483,45 +557,52 @@ def read_manifest(path: Path) -> dict:
 
 
 # ------------------------------------------------------------------ servidor
+class ZipSnapshot:
+    """Instantánea inmutable de un ZipFile abierto para lecturas concurrentes seguras."""
+
+    def __init__(self, zf: zipfile.ZipFile, manifest: dict, names: dict[str, zipfile.ZipInfo]):
+        self.zf = zf
+        self.manifest = manifest
+        self.names = names
+
+
 class ZipCache:
     def __init__(self):
         self.path = None
         self.mtime = 0
-        self.zf = None
-        self.manifest = None
-        self.names = {}
+        self.snap: ZipSnapshot | None = None
         self.lock = threading.Lock()
 
-    def get(self, path: Path):
+    def get(self, path: Path) -> ZipSnapshot:
         with self.lock:
             mt = path.stat().st_mtime
-            if self.path != path or self.mtime != mt:
-                if self.zf:
-                    self.zf.close()
-                self.zf = zipfile.ZipFile(path)
-                self.manifest = json.loads(self.zf.read("manifest.json"))
-                self.names = {i.filename: i for i in self.zf.infolist()}
+            if self.path != path or self.mtime != mt or self.snap is None:
+                zf = zipfile.ZipFile(path)
+                manifest = json.loads(zf.read("manifest.json"))
+                names = {i.filename: i for i in zf.infolist()}
+                self.snap = ZipSnapshot(zf, manifest, names)
                 self.path, self.mtime = path, mt
-            return self
+            return self.snap
 
 
 CACHE = ZipCache()
 
 
 def guess_member(c, rel: str) -> str:
-    """ruta pedida -> miembro del zip. Compartido por `serve` y `view`."""
+    """ruta pedida -> miembro del zip. Compartido por `serve`, `view` y `snapview` (Go)."""
+    if rel == "":
+        entry = c.manifest.get("entry") or ""
+        if entry and entry in c.names:
+            return entry
+        if "index.html" in c.names:
+            return "index.html"
+        return ""
     if rel in c.names:
         return rel
     if (rel + "/index.html") in c.names:
         return rel + "/index.html"
-    base, ext = os.path.splitext(rel)
-    if ext == "" and (rel + ".html") in c.names:
+    if "." not in rel.rsplit("/", 1)[-1] and (rel + ".html") in c.names:
         return rel + ".html"
-    if base and (base + ".html") in c.names:
-        return base + ".html"
-    # sólo la raíz cae a la entry (un /loquesea inexistente debe dar 404)
-    if rel == "" and c.manifest.get("entry"):
-        return c.manifest["entry"]
     return ""
 
 
@@ -535,40 +616,44 @@ def make_handler(artifact: Path, base_path: str, quiet: bool = False):
             if not quiet:
                 sys.stderr.write(f"{self.address_string()} {fmt % args}\n")
 
-        def guess(self, rel: str) -> str:
-            return guess_member(CACHE.get(artifact), rel)
+        def _norm_path(self) -> str:
+            path = unquote(urlparse(self.path).path)
+            if base_path and path.startswith(base_path):
+                path = path[len(base_path):]
+            return path.strip("/")
+
+        def guess(self, c, rel: str) -> str:
+            return guess_member(c, rel)
 
         def guess_type(self, name: str) -> str:
             import mimetypes
-            return mimetypes.guess_type(name)[0] or "application/octet-stream"
+            ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+                ctype += "; charset=utf-8"
+            return ctype
 
-        def send_meta(self, code: int = 200):
-            c = CACHE.get(artifact)
+        def send_meta(self, c, code: int = 200, head_only: bool = False):
             body = json.dumps(c.manifest, ensure_ascii=False, indent=1).encode()
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            if not head_only:
+                self.wfile.write(body)
 
         def do_GET(self):
             c = CACHE.get(artifact)
-            path = unquote(urlparse(self.path).path)
-            if base_path and path.startswith(base_path):
-                path = path[len(base_path):]
-            path = path.strip("/")
+            path = self._norm_path()
             if path in ("__snapart", "__snapart/manifest.json", "manifest.json"):
-                return self.send_meta()
-            rel = self.guess(path)
+                return self.send_meta(c)
+            rel = self.guess(c, path)
             if not rel:
-                return self.index_page(code=200 if path == "" else 404)
+                return self.index_page(c, code=200 if path == "" else 404)
             try:
                 data = c.zf.read(rel)
             except KeyError:
                 return self.send_error(404, "no está en el artefacto")
             ctype = self.guess_type(rel)
-            if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
-                ctype += "; charset=utf-8"
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
@@ -577,29 +662,40 @@ def make_handler(artifact: Path, base_path: str, quiet: bool = False):
             self.wfile.write(data)
 
         def do_HEAD(self):
-            import mimetypes
             c = CACHE.get(artifact)
-            rel = self.guess(unquote(urlparse(self.path).path).strip("/"))
-            if not rel:
+            path = self._norm_path()
+            if path in ("__snapart", "__snapart/manifest.json", "manifest.json"):
+                return self.send_meta(c, head_only=True)
+            rel = self.guess(c, path)
+            info = c.names.get(rel) if rel else None
+            if not info:
                 return self.send_error(404)
             self.send_response(200)
-            self.send_header("Content-Type", mimetypes.guess_type(rel)[0] or "application/octet-stream")
-            self.send_header("Content-Length", str(c.names[rel].file_size))
+            self.send_header("Content-Type", self.guess_type(rel))
+            self.send_header("Content-Length", str(info.file_size))
+            self.send_header("Cache-Control", "public, max-age=3600")
             self.end_headers()
 
-        def index_page(self, code: int = 200):
-            c = CACHE.get(artifact)
+        def index_page(self, c, code: int = 200):
+            import html as _html
+            from urllib.parse import quote
             m = c.manifest
             rows = "\n".join(
-                f'<li><a href="/{f["path"]}">{f["path"]}</a> <span>{human(f["bytes"])}</span></li>'
+                f'<li><a href="/{quote(f["path"], safe="/")}">{_html.escape(f["path"])}</a> '
+                f'<span>{human(f["bytes"])}</span></li>'
                 for f in sorted(m["files"], key=lambda x: x["path"])[:4000])
-            html = f"""<!doctype html><meta charset=utf-8><title>snapart {m['id'][:12]}</title>
+            title_id = _html.escape(str(m.get("id", ""))[:12])
+            short_id = _html.escape(str(m.get("id", ""))[:16])
+            url_txt = _html.escape(str(m.get("url", "local")))
+            kind_txt = _html.escape(str(m.get("kind", "")))
+            created_txt = _html.escape(str(m.get("created", "")))
+            html = f"""<!doctype html><meta charset=utf-8><title>snapart {title_id}</title>
 <style>body{{background:#0e0f13;color:#e8eaf0;font:14px ui-sans-serif,system-ui;margin:0;padding:28px}}
 a{{color:#8b98ff;text-decoration:none}}a:hover{{text-decoration:underline}}
 h1{{font-size:18px;margin:0 0 4px}}code{{color:#9aa3b5}}li{{margin:2px 0;list-style:none}}
 li span{{color:#6b7488;font-size:12px;margin-left:8px}}.meta{{color:#9aa3b5;margin-bottom:16px;font-family:ui-monospace}}</style>
-<h1>{m.get('url','local')}</h1>
-<div class="meta">{m['kind']} · {m['files_count']} ficheros · {human(m['total_bytes'])} · {m['created']} · id <code>{m['id'][:16]}</code></div>
+<h1>{url_txt}</h1>
+<div class="meta">{kind_txt} · {m['files_count']} ficheros · {human(m['total_bytes'])} · {created_txt} · id <code>{short_id}</code></div>
 <ul>{rows}</ul>"""
             body = html.encode()
             self.send_response(code)
@@ -612,7 +708,6 @@ li span{{color:#6b7488;font-size:12px;margin-left:8px}}.meta{{color:#9aa3b5;marg
 
 
 def cmd_open(args) -> None:
-    import shutil
     import tempfile
     import webbrowser
     """Abrir el artefacto: extrae a un temporal y lanza el navegador.
@@ -624,16 +719,13 @@ def cmd_open(args) -> None:
         return cmd_serve(argparse.Namespace(ref=args.ref, port=args.port, bind="127.0.0.1", open=True))
     path, manifest = resolve(args.ref)
     dest = Path(tempfile.mkdtemp(prefix="snapart-view-"))
-    with zipfile.ZipFile(path) as zf:
-        for info in zf.infolist():
-            if info.filename == "manifest.json":
-                continue
-            out = dest / info.filename
-            out.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info) as src, open(out, "wb") as fh:
-                shutil.copyfileobj(src, fh)
+    extract_zip(path, dest)
+    dest_root = dest.resolve()
     entry = manifest.get("entry") or "index.html"
-    target = dest / entry
+    try:
+        target = _safe_extract_path(dest_root, entry)
+    except SystemExit:
+        target = dest_root / "index.html"
     if not target.exists():
         hits = sorted(dest.rglob("*.htm*"))
         target = hits[0] if hits else dest / "index.html"
@@ -689,7 +781,7 @@ def cmd_view(args) -> None:
                 return
             method, raw = parts[0], parts[1]
             rel = unquote(urlparse(raw).path).strip("/")
-            if rel in ("__snapart", "manifest.json"):
+            if rel in ("__snapart", "__snapart/manifest.json", "manifest.json"):
                 body = json.dumps(c.manifest, ensure_ascii=False, indent=1).encode()
                 code, ctype = 200, "application/json; charset=utf-8"
             else:
@@ -734,7 +826,8 @@ def cmd_serve(args) -> None:
     port = args.port
     handler = make_handler(path, "")
     httpd = ThreadingHTTPServer((args.bind, port), handler)
-    url = f"http://{'127.0.0.1' if args.bind in ('0.0.0.0', '') else args.bind}:{port}"
+    actual_port = httpd.server_address[1]
+    url = f"http://{'127.0.0.1' if args.bind in ('0.0.0.0', '') else args.bind}:{actual_port}"
     entry = manifest.get("entry") or ""
     target = f"{url}/{entry}" if entry and entry != "index.html" else url + "/"
     print(f"snapart sirviendo {manifest['id'][:12]} ({manifest['kind']}, "
@@ -779,19 +872,10 @@ def cmd_show(args) -> None:
 
 
 def cmd_get(args) -> None:
-    import shutil
     path, m = resolve(args.ref)
     dest = Path(args.dest).expanduser()
-    dest.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-    with zipfile.ZipFile(path) as zf:
-        for info in zf.infolist():
-            if info.filename == "manifest.json":
-                continue
-            out = dest / info.filename
-            out.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info) as src, open(out, "wb") as fh:
-                shutil.copyfileobj(src, fh)
+    extract_zip(path, dest)
     print(f"✓ {m['files_count']} ficheros -> {dest}  ({time.time()-t0:.2f}s)")
 
 
@@ -800,21 +884,44 @@ def verify_one(path: Path) -> tuple[bool, list[str]]:
     try:
         with zipfile.ZipFile(path) as zf:
             m = json.loads(zf.read("manifest.json"))
+            declared: set[str] = set()
+            total_real = 0
             for f in m["files"]:
+                fpath = f["path"]
+                declared.add(fpath)
+                if _is_unsafe_zip_path(fpath):
+                    problems.append(f"ruta insegura {fpath!r}")
                 try:
-                    data = zf.read(f["path"])
+                    data = zf.read(fpath)
                 except KeyError:
-                    problems.append(f"falta {f['path']}")
+                    problems.append(f"falta {fpath}")
                     continue
+                total_real += len(data)
                 if len(data) != f["bytes"]:
-                    problems.append(f"tamaño distinto {f['path']}")
+                    problems.append(f"tamaño distinto {fpath}")
                 if sha256_bytes(data) != f["sha256"]:
-                    problems.append(f"hash distinto {f['path']}")
+                    problems.append(f"hash distinto {fpath}")
+            extra = [info.filename for info in zf.infolist()
+                     if not info.is_dir() and info.filename != "manifest.json"
+                     and info.filename not in declared]
+            if extra:
+                problems.append(f"ficheros no declarados en manifest ({len(extra)}): {extra[0]}")
+            if m.get("files_count") != len(m["files"]):
+                problems.append(f"files_count incoherente ({m.get('files_count')} != {len(m['files'])})")
+            if m.get("total_bytes") != total_real:
+                problems.append(f"total_bytes incoherente ({m.get('total_bytes')} != {total_real})")
             if m.get("id_algo") != ID_ALGO:
                 problems.append(f"id_algo distinto ({m.get('id_algo')})")
             elif content_id(m) != m["id"]:
                 problems.append("id no corresponde al contenido")
-    except (OSError, KeyError, ValueError) as e:
+            try:
+                path.resolve().relative_to(OBJECTS.resolve())
+                in_store = True
+            except ValueError:
+                in_store = False
+            if in_store and path.stem != m.get("id"):
+                problems.append(f"nombre del fichero no coincide con id ({path.stem[:12]} != {str(m.get('id',''))[:12]})")
+    except (OSError, KeyError, ValueError, TypeError) as e:
         problems.append(f"ilegible: {e}")
     return (not problems), problems
 
@@ -837,8 +944,46 @@ def cmd_verify(args) -> None:
 
 
 def is_remote(dest: str) -> bool:
-    """nas:Backup/snapstore, r2:bucket/… -> destino rclone."""
+    """nas:Backup/snapstore, r2:bucket/… -> destino rclone (excluye unidades Windows C:\\)."""
+    if re.match(r"^[A-Za-z]:(?:$|[\\/])", dest):
+        return False
     return bool(re.match(r"^[A-Za-z0-9_.-]+:", dest)) and not dest.startswith(("/", "~", "."))
+
+
+def _copy_atomic(src: Path, dst: Path) -> None:
+    import secrets
+    import shutil
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.parent / f".{dst.name}.{secrets.token_hex(4)}.part"
+    try:
+        shutil.copyfile(src, tmp)
+        with open(tmp, "rb+") as fh:
+            os.fsync(fh.fileno())
+        os.replace(tmp, dst)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _merge_refs(src_refs: Path, dst_refs: Path) -> None:
+    if not src_refs.is_dir():
+        return
+    for ref_dir in sorted(p for p in src_refs.iterdir() if p.is_dir()):
+        out_dir = dst_refs / ref_dir.name
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for id_file in sorted(ref_dir.glob("*.id")):
+            target = out_dir / id_file.name
+            if id_file.name == "latest.id":
+                continue
+            if not target.exists():
+                _copy_atomic(id_file, target)
+        stamps = sorted(p for p in out_dir.glob("*.id") if p.name != "latest.id")
+        src_latest = ref_dir / "latest.id"
+        dst_latest = out_dir / "latest.id"
+        if stamps:
+            _copy_atomic(stamps[-1], dst_latest)
+        elif src_latest.exists() and not dst_latest.exists():
+            _copy_atomic(src_latest, dst_latest)
 
 
 def cmd_push(args) -> None:
@@ -847,34 +992,33 @@ def cmd_push(args) -> None:
     if is_remote(args.dest):
         if not shutil.which("rclone"):
             die("destino remoto pero rclone no está instalado")
-        t0 = time.time()
-        cmd = ["rclone", "copy", str(STORE), args.dest, "--transfers", "4",
-               "--exclude", ".lock", "--exclude", "tmp/**", "--stats-one-line"]
-        rc = subprocess.run(cmd, capture_output=True, text=True)
-        if rc.returncode != 0:
-            die(f"rclone falló: {(rc.stderr or rc.stdout).strip()[-300:]}")
-        out = subprocess.run(["rclone", "size", args.dest], capture_output=True, text=True).stdout
-        total = [ln for ln in out.splitlines() if "Total size" in ln]
-        print(f"✓ push -> {args.dest} ({total[-1] if total else 'ok'}) en {time.time()-t0:.1f}s")
+        with store_lock():
+            t0 = time.time()
+            cmd = ["rclone", "copy", str(STORE), args.dest, "--transfers", "4",
+                   "--exclude", ".lock", "--exclude", "tmp/**", "--stats-one-line"]
+            rc = subprocess.run(cmd, capture_output=True, text=True)
+            if rc.returncode != 0:
+                die(f"rclone falló: {(rc.stderr or rc.stdout).strip()[-300:]}")
+            out = subprocess.run(["rclone", "size", args.dest], capture_output=True, text=True).stdout
+            total = [ln for ln in out.splitlines() if "Total size" in ln]
+            print(f"✓ push -> {args.dest} ({total[-1] if total else 'ok'}) en {time.time()-t0:.1f}s")
         return
     dest = Path(args.dest).expanduser()
-    (dest / "objects").mkdir(parents=True, exist_ok=True)
-    (dest / "refs").mkdir(parents=True, exist_ok=True)
-    sent = skipped = 0
-    for p in sorted(OBJECTS.rglob("*.snap")):
-        out = dest / "objects" / p.parent.name / p.name
-        out.parent.mkdir(parents=True, exist_ok=True)
-        if out.exists() and out.stat().st_size == p.stat().st_size and sha256_file(out) == sha256_file(p):
-            skipped += 1
-            continue
-        tmp = out.with_suffix(".part")
-        shutil.copyfile(p, tmp)
-        os.replace(tmp, out)          # atómico también en el espejo
-        sent += 1
-    if REFS.exists():
-        subprocess.run(["cp", "-r", str(REFS) + "/.", str(dest / "refs")], check=False)
-    if INDEX.exists():
-        shutil.copy2(INDEX, dest / "index.json")
+    with store_lock():
+        (dest / "objects").mkdir(parents=True, exist_ok=True)
+        (dest / "refs").mkdir(parents=True, exist_ok=True)
+        sent = skipped = 0
+        for p in sorted(OBJECTS.rglob("*.snap")):
+            out = dest / "objects" / p.parent.name / p.name
+            if out.exists() and out.stat().st_size == p.stat().st_size and sha256_file(out) == sha256_file(p):
+                skipped += 1
+                continue
+            _copy_atomic(p, out)          # atómico también en el espejo
+            sent += 1
+        if REFS.exists():
+            shutil.copytree(REFS, dest / "refs", dirs_exist_ok=True)
+        if INDEX.exists():
+            _copy_atomic(INDEX, dest / "index.json")
     print(f"✓ push -> {dest}: {sent} nuevos, {skipped} ya estaban")
 
 
@@ -884,32 +1028,31 @@ def cmd_pull(args) -> None:
     if is_remote(args.src):
         if not shutil.which("rclone"):
             die("origen remoto pero rclone no está instalado")
-        ensure_store()
-        rc = subprocess.run(["rclone", "copy", args.src, str(STORE), "--transfers", "4",
-                             "--exclude", ".lock", "--exclude", "tmp/**"], capture_output=True, text=True)
-        if rc.returncode != 0:
-            die(f"rclone falló: {(rc.stderr or rc.stdout).strip()[-300:]}")
-        cmd_reindex(argparse.Namespace(quiet=True))
-        print(f"✓ pull <- {args.src} (índice reconstruido: {len(read_index())} artefactos)")
+        with store_lock():
+            rc = subprocess.run(["rclone", "copy", args.src, str(STORE), "--transfers", "4",
+                                 "--exclude", ".lock", "--exclude", "tmp/**"], capture_output=True, text=True)
+            if rc.returncode != 0:
+                die(f"rclone falló: {(rc.stderr or rc.stdout).strip()[-300:]}")
+            count = _reindex_unlocked()
+        print(f"✓ pull <- {args.src} (índice reconstruido: {count} artefactos)")
         return
     src = Path(args.src).expanduser()
     if not (src / "objects").is_dir():
         die(f"{src} no parece un store snapart (falta objects/)")
-    got = 0
-    for p in sorted((src / "objects").rglob("*.snap")):
-        out = OBJECTS / p.parent.name / p.name
-        if out.exists():
-            continue
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_suffix(".part")
-        shutil.copyfile(p, tmp)
-        os.replace(tmp, out)
-        got += 1
-    cmd_reindex(argparse.Namespace(quiet=True))
+    with store_lock():
+        got = 0
+        for p in sorted((src / "objects").rglob("*.snap")):
+            out = OBJECTS / p.parent.name / p.name
+            if out.exists():
+                continue
+            _copy_atomic(p, out)
+            got += 1
+        _merge_refs(src / "refs", REFS)
+        _reindex_unlocked()
     print(f"✓ pull <- {src}: {got} artefactos nuevos")
 
 
-def cmd_reindex(args) -> None:
+def _reindex_unlocked() -> int:
     items = []
     for p in sorted(OBJECTS.rglob("*.snap")):
         try:
@@ -924,8 +1067,14 @@ def cmd_reindex(args) -> None:
         items.append(item)
     items.sort(key=lambda i: i.get("created") or "", reverse=True)
     write_index(items)
+    return len(items)
+
+
+def cmd_reindex(args) -> None:
+    with store_lock():
+        count = _reindex_unlocked()
     if not getattr(args, "quiet", False):
-        print(f"✓ índice reconstruido: {len(items)} artefactos")
+        print(f"✓ índice reconstruido: {count} artefactos")
 
 
 def cmd_gc(args) -> None:
@@ -957,13 +1106,14 @@ def cmd_gc(args) -> None:
             else:
                 p.unlink()
             removed += 1
-        for d in sorted({p.parent for p in OBJECTS.rglob("*") if p.is_dir()}, reverse=True):
-            try:
-                d.rmdir()
-            except OSError:
-                pass
         if not args.dry_run:
+            for d in sorted((p for p in OBJECTS.rglob("*") if p.is_dir()), reverse=True):
+                try:
+                    d.rmdir()
+                except OSError:
+                    pass
             write_index([i for i in items if i["id"] in alive])
+            _prune_refs(alive, dry_run=False)
         print(f"{'quitaría' if args.dry_run else 'borrados'}: {removed} objetos sin referencia"
               + (f", {pruned} por retención keep={args.keep}" if pruned else ""))
 
@@ -972,7 +1122,9 @@ def cmd_rm(args) -> None:
     path, m = resolve(args.ref)
     with store_lock():
         path.unlink()
-        write_index([i for i in read_index() if i["id"] != m["id"]])
+        kept = [i for i in read_index() if i["id"] != m["id"]]
+        write_index(kept)
+        _prune_refs({i["id"] for i in kept})
     print(f"✓ borrado {m['id'][:12]}")
 
 
@@ -1010,6 +1162,7 @@ def cmd_doctor(args) -> None:
 
 
 def cmd_selftest(args) -> None:
+    global STORE, OBJECTS, TMP, REFS, INDEX, LOCK
     import shutil
     import urllib.request
     import urllib.error
@@ -1022,6 +1175,15 @@ def cmd_selftest(args) -> None:
         checks.append((name, bool(cond), detail))
 
     work = Path(tempfile.mkdtemp(prefix="snapart-selftest-"))
+    tmp_store = Path(tempfile.mkdtemp(prefix="snapart-selftest-store-"))
+    prev_paths = (STORE, OBJECTS, TMP, REFS, INDEX, LOCK)
+    STORE = tmp_store
+    OBJECTS = STORE / "objects"
+    TMP = STORE / "tmp"
+    REFS = STORE / "refs"
+    INDEX = STORE / "index.json"
+    LOCK = STORE / ".lock"
+
     (work / "sub").mkdir()
     (work / "index.html").write_text(
         "<!doctype html><meta charset=utf-8><title>selftest</title>"
@@ -1060,14 +1222,9 @@ def cmd_selftest(args) -> None:
     except SystemExit as e:
         check("ejecución", False, f"abortó ({e.code})")
     finally:
+        STORE, OBJECTS, TMP, REFS, INDEX, LOCK = prev_paths
         shutil.rmtree(work, ignore_errors=True)
-        if manifest:
-            with store_lock():
-                object_path(manifest["id"]).unlink(missing_ok=True)
-                write_index([i for i in read_index() if i["id"] != manifest["id"]])
-                for latest in REFS.glob("*/latest.id"):
-                    if latest.read_text().strip() == manifest["id"]:
-                        latest.parent.joinpath("latest.id").unlink(missing_ok=True)
+        shutil.rmtree(tmp_store, ignore_errors=True)
 
     for name, ok, detail in checks:
         print(f"  {'✓' if ok else '✗'} {name:26s} {detail}")

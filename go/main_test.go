@@ -1,0 +1,169 @@
+package main
+
+import (
+	"archive/zip"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestURLKeyParityWithPython(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"https://example.com/", "example-com"},
+		{"https://example.com/article", "example-com-article"},
+		{"https://example.com/guia/intro?lang=es#top", "example-com-guia-intro"},
+		{"https://example.com:8443/a/b", "example-com-a-b"},
+		{"example.com/artículo/ñandú", "example-com-articulo-nandu"},
+		{"https://example.com/hola%20mundo", "example-com-hola-20mundo"},
+		{
+			"https://docs.example.com/very/long/path/segment/that/exceeds/ninety/characters/in/total/length/for/testing",
+			"docs-example-com-very-long-path-segment-that-exceeds-ninety-characters-in-total-length-for",
+		},
+	}
+	for _, tc := range cases {
+		got := urlKey(tc.in)
+		if got != tc.want {
+			t.Errorf("urlKey(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func makeTestSnap(t *testing.T, dir string, files map[string]string, entry string) string {
+	t.Helper()
+	snapPath := filepath.Join(dir, "test.snap")
+	f, err := os.Create(snapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	var mFiles []File
+	var total int64
+	for name, body := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+		mFiles = append(mFiles, File{Path: name, Bytes: int64(len(body)), SHA256: strings.Repeat("a", 64)})
+		total += int64(len(body))
+	}
+	m := Manifest{
+		Schema:     "snapart/1",
+		ID:         strings.Repeat("b", 64),
+		IDAlgo:     "content-v1",
+		Kind:       "site",
+		URL:        "https://example.com/guia/intro",
+		Entry:      entry,
+		Created:    "2026-01-01T00:00:00+00:00",
+		Files:      mFiles,
+		FilesCount: len(mFiles),
+		TotalBytes: total,
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mw, err := zw.Create("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mw.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return snapPath
+}
+
+func TestGuessMemberAndHandler(t *testing.T) {
+	dir := t.TempDir()
+	snapPath := makeTestSnap(t, dir, map[string]string{
+		"index.html":     "<h1>Inicio</h1>",
+		"about.html":     "<p>Acerca</p>",
+		"sub/index.html": "<p>Sub</p>",
+	}, "index.html")
+
+	a, err := openArtifact(snapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Reader.Close()
+
+	h := handler(a)
+
+	check := func(method, target string, wantCode int, wantBody string) {
+		t.Helper()
+		req := httptest.NewRequest(method, target, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != wantCode {
+			t.Fatalf("%s %s: code = %d, want %d", method, target, rec.Code, wantCode)
+		}
+		if wantBody != "" && !strings.Contains(rec.Body.String(), wantBody) {
+			t.Fatalf("%s %s: body %q missing %q", method, target, rec.Body.String(), wantBody)
+		}
+		if method == http.MethodHead && rec.Body.Len() != 0 {
+			t.Fatalf("HEAD %s returned non-empty body (%d bytes)", target, rec.Body.Len())
+		}
+	}
+
+	check(http.MethodGet, "/", http.StatusOK, "Inicio")
+	check(http.MethodGet, "/sub", http.StatusOK, "Sub")
+	check(http.MethodGet, "/about", http.StatusOK, "Acerca")
+	check(http.MethodGet, "/about.png", http.StatusNotFound, "404")
+	check(http.MethodGet, "/__snapart", http.StatusOK, "snapart/1")
+	check(http.MethodGet, "/__snapart/manifest.json", http.StatusOK, "snapart/1")
+	check(http.MethodHead, "/__snapart/manifest.json", http.StatusOK, "")
+	check(http.MethodHead, "/about", http.StatusOK, "")
+}
+
+func TestResolveByURLWithPath(t *testing.T) {
+	store := t.TempDir()
+	t.Setenv("SNAPSTORE", store)
+
+	id := strings.Repeat("c", 64)
+	objDir := filepath.Join(store, "objects", id[:2])
+	if err := os.MkdirAll(objDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	snapPath := filepath.Join(objDir, id+".snap")
+	if err := os.WriteFile(snapPath, []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refDir := filepath.Join(store, "refs", "example-com-guia-intro")
+	if err := os.MkdirAll(refDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(refDir, "latest.id"), []byte(id+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := resolve("https://example.com/guia/intro")
+	if err != nil {
+		t.Fatalf("resolve by URL failed: %v", err)
+	}
+	if got != snapPath {
+		t.Fatalf("resolve = %q, want %q", got, snapPath)
+	}
+}
+
+func TestReorderArgs(t *testing.T) {
+	got := reorderArgs([]string{"2f9879", "--port", "9000", "--open"})
+	want := []string{"--port", "9000", "--open", "2f9879"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("reorderArgs = %v, want %v", got, want)
+	}
+}
