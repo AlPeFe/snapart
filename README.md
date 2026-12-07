@@ -1,193 +1,210 @@
-# snapart
+<p align="center">
+  <img src="assets/logo.svg" alt="snapart" width="420">
+</p>
 
-Convierte una página o un sitio web en **un único fichero** (`.snap`) que se puede
-guardar, mover, verificar y servir después sin conexión y sin extraerlo a disco.
+<p align="center">
+  <strong>Guarda cualquier página o sitio web en un único fichero <code>.snap</code> — verificable, portable y listo para abrir sin conexión ni descomprimir.</strong>
+</p>
 
-Sin dependencias: un solo script Python (stdlib). Funciona en Linux, macOS y Windows,
-desde la terminal, desde CI o desde cualquier agente/harness que sepa ejecutar comandos.
+<p align="center">
+  <a href="https://github.com/AlPeFe/snapart/actions/workflows/ci.yml">
+    <img src="https://github.com/AlPeFe/snapart/actions/workflows/ci.yml/badge.svg" alt="CI">
+  </a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-2563EB" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/go-snapview%20opcional-38BDF8" alt="Go snapview opcional">
+  <img src="https://img.shields.io/badge/dependencias-0-2563EB" alt="Cero dependencias">
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/licencia-MIT-38BDF8" alt="Licencia MIT">
+  </a>
+</p>
+
+---
+
+**snapart** archiva páginas y sitios web como artefactos inmutables de un solo archivo (`.snap`). Por dentro es un **ZIP estándar** con un `manifest.json` y hashes SHA-256: puedes abrirlo en tu navegador al instante sin extraer nada a disco, moverlo por USB/NAS/S3 o inspeccionarlo con cualquier programa de ZIP.
+
+- **Un solo fichero por captura**: fácil de guardar, compartir o respaldar.
+- **Tres niveles de captura** (`--depth 1`, `2`, `3`): desde una sola página hasta navegación por menús o sitio completo.
+- **Lectura instantánea sin descomprimir**: servidor local/LAN y catálogo web multi-artefacto (`snapart catalog`).
+- **Sin dependencias externas**: un script Python (stdlib) + servidor opcional en Go (`snapview`) que arranca en ~5 ms.
+- **Listo para agentes de IA**: incluye una skill portable (`skill/`) para Claude Code, Codex, Hermes, opencode y Antigravity.
+
+---
+
+## Inicio rápido
 
 ```bash
-snapart create https://example.com/article --depth 1   # 1 página + recursos
-snapart create https://example.com/ --depth 2          # página + navegación/menús (hasta 15 págs)
-snapart create https://docs.example.com --depth 3      # sitio completo (tope 150 MB por defecto)
-snapart ls
-snapart serve 2f9879                                   # http://127.0.0.1:8790
+git clone https://github.com/AlPeFe/snapart.git
+cd snapart
+./install.sh
 ```
 
-## Instalación
+Comprueba qué modos tienes disponibles en tu máquina:
 
 ```bash
-./install.sh                        # CLI en ~/.local/bin + skill en los harness detectados
-./install.sh --bin /usr/local/bin --skills-dir ~/.claude/skills
+snapart doctor      # muestra herramientas detectadas (wget, chrome, single-file, snapview…)
+snapart selftest    # prueba completa sin red (8/8) en un store temporal
 ```
 
-Requisitos por modo:
+Haz tus primeras capturas y ábrelas en el navegador:
 
-| modo | necesita |
+```bash
+snapart create https://example.com --depth 1        # 1 página + recursos
+snapart create https://docs.example.com --depth 2   # página + menús principales (navegable offline)
+snapart catalog --open                              # abre el listado web de todos tus snaps
+```
+
+---
+
+## Niveles de captura (`--depth`)
+
+Elige cuánta parte de una web quieres guardar con `--depth`:
+
+| Nivel | Comando | Qué guarda | Cuándo usarlo |
+|---|---|---|---|
+| **1 · Página actual** | `snapart create <url> --depth 1` | Solo la URL pedida + CSS, JS, fuentes e imágenes (incluyendo CDNs). Usa `single-file-cli` si está instalado (ejecuta JS), o `wget` automáticamente. | Artículos, fichas, listados puntuales (2–5 s). |
+| **2 · Menús / navegación** | `snapart create <url> --depth 2` | La página inicial + sus enlaces de menú/navegación principales (`--max-pages 15` por defecto), reescritos para clicar entre ellos offline. | Webs grandes o catálogos donde quieres navegar por las secciones principales sin bajar el sitio entero. |
+| **3 · Sitio completo** | `snapart create <url> --depth 3` | Rastreo recursivo hasta 3 saltos con tope de seguridad (`--max-mb 150` por defecto; `0` = sin límite). | Documentación técnica, blogs o sitios estáticos completos. |
+
+También puedes **importar una carpeta que ya tengas en disco** sin tocar la red:
+
+```bash
+snapart create https://mi-sitio.example --from-dir ./carpeta --kind site --label "backup-docs"
+```
+
+---
+
+## Ver, servir y explorar tus snapshots
+
+```bash
+# Catálogo web de todo tu store (tabla por fecha, tamaño, ficheros, filtro y descarga .snap)
+snapart catalog --open
+
+# Servir un snapshot concreto por HTTP sin extraerlo (usa Go snapview si está compilado)
+snapart serve <ref> --port 8790 --open
+
+# Visor rápido en un puerto libre
+snapart view <ref> --open
+
+# Extraer a temporal y abrir en el navegador sin dejar ningún proceso corriendo
+snapart open <ref>
+```
+
+> `<ref>` acepta el **ID completo**, un **prefijo** (`59bca868`), la **URL original** o la **ruta directa a un fichero `.snap`** suelto (incluso en otra máquina sin store).
+
+---
+
+## Verificar, copiar y mantener el store
+
+```bash
+snapart ls                              # listar todos tus snapshots
+snapart show <ref>                      # ver manifest.json completo
+snapart verify all                      # recomputar SHA-256, totales y estructura ZIP
+snapart get <ref> ./salida              # extraer los ficheros (con protección Zip Slip)
+
+snapart push /media/usb/snapstore       # espejar a disco externo / NAS (escritura atómica)
+snapart push s3:mi-bucket/snapart       # o a cualquier remoto con rclone
+snapart pull /media/usb/snapstore       # traer artefactos + refs y reconstruir índice
+
+snapart sizes                           # espacio ocupado vs contenido sin comprimir
+snapart gc --keep 5 --dry-run           # ver qué borraría conservando 5 versiones por URL
+snapart rm <ref>                        # borrar un snapshot concreto y sus referencias
+```
+
+---
+
+## Requisitos
+
+Para leer, verificar, extraer y servir `.snap` **no necesitas instalar nada** aparte de Python 3.10+. Para capturar webs:
+
+| Qué quieres hacer | Herramienta necesaria |
 |---|---|
-| `--kind page` (1 fichero) | `single-file-cli` (npm) + un Chromium/Chrome |
-| `--kind site` (crawl) | `wget` |
-| destinos remotos (`push`/`pull`) | `rclone` (opcional) |
+| Capturas `--depth 1/2/3` (estático / `wget`) | `wget` |
+| Captura de 1 página con JavaScript (`--kind page`) | `single-file-cli` (`npm i -g single-file-cli`) + Chromium/Chrome |
+| Servidor ultrarrápido en Go (`snapview`, opcional) | `go` 1.21+ (`./install.sh` lo compila automáticamente si está) |
+| Sincronización con la nube (`push`/`pull` remoto) | `rclone` (opcional) |
 
-```bash
-npm i -g single-file-cli
-snapart doctor          # dice qué hay y qué modo está disponible
-snapart selftest        # prueba completa sin red: 8/8
-```
+---
 
-## Las tres ideas
+## Uso desde agentes de IA (Skill portable)
 
-**1. El artefacto es un ZIP con `manifest.json` dentro.**
-No un tar.gz: el directorio central del ZIP permite leer un fichero concreto sin
-descomprimir ni extraer el paquete. Servir es abrir el índice y devolver bytes.
+`./install.sh` instala automáticamente la skill unificada ([skill/SKILL.md](skill/SKILL.md)) en los harnesses detectados (`~/.claude/skills`, `~/.codex/skills`, `~/.hermes/skills`, `~/.agents/skills`, `~/.config/opencode/skill`).
 
-**2. El id es el hash del CONTENIDO.**
-`sha256(schema, kind, url, entry, files_count, total_bytes + (ruta, sha256) de cada fichero)`.
-Fuera `created`, `source` y métricas de empaquetado: dos capturas idénticas dan el mismo
-id, así que hay dedupe y la fecha no invalida un artefacto. El id es la dirección:
-`objects/ab/ab12….snap`.
+La skill incluye dos runners autocontenidos:
+- `skill/scripts/snapart`: ejecuta el CLI completo y detecta `snapview` automáticamente.
+- `skill/scripts/snapserve`: arranca el servidor HTTP directamente en Go (`snapview`) con fallback automático a Python (soporta tanto un artefacto concreto como `--catalog`).
 
-**3. Escritura atómica.**
-Se empaqueta en `tmp/` (dentro del store), `fsync`, y `os.replace()` al destino final.
-`os.replace` es atómico en el mismo sistema de ficheros: o no existe el artefacto, o está
-completo. El `index.json` se reescribe igual, bajo `flock`.
-
-## Comandos
-
-| comando | qué hace |
-|---|---|
-| `create <url> [--depth 1\|2\|3] [--max-pages N] [--max-mb M]` | captura por nivel (1=página, 2=menús, 3=completo) |
-| `create <url> [--kind page\|site] [--level N] [--tag t] [--label s]` | captura avanzada / manual |
-| `create <url> --from-dir <dir>` | empaqueta algo ya descargado (import) |
-| `ls [--url U] [--json] [--limit N]` | catálogo |
-| `show <ref>` | manifest completo |
-| `view <ref> [--port 0] [--open]` | servidor mínimo para mirar ya (arranque ~85 ms, 23 MB) |
-| `catalog [--port 8790] [--open]` | catálogo HTTP simple multi-artefacto (listado por fecha/tamaño) |
-| `serve <ref> [--port 8790] [--bind 0.0.0.0]` | servidor completo para exponer en red |
-| `open <ref> [--serve]` | extrae a un temporal y abre el navegador; el proceso muere |
-| `get <ref> <dir>` | extrae |
-| `verify <ref>\|all` | recomputa hashes e id |
-| `push <ruta\|remoto:ruta>` | espeja el store (rclone si es remoto) |
-| `pull <ruta\|remoto:ruta>` | trae artefactos |
-| `reindex` | reconstruye `index.json` escaneando objetos |
-| `gc [--keep N] [--dry-run]` | borra objetos sin referencia |
-| `sizes` | cuánto ocupa |
-| `doctor` | qué herramientas hay y qué modos funcionan |
-| `selftest` | prueba de extremo a extremo sin red |
-
-`<ref>` acepta id completo, prefijo (`2f9879`), ruta a un `.snap`, o la URL original.
+---
 
 ## Configuración
 
-Prioridad: **entorno > config.json > autodetección**.
+Prioridad: **variables de entorno > `config.json` > autodetección**.
 
-| ajuste | variable | clave en config |
+| Ajuste | Variable de entorno | Clave en `config.json` |
 |---|---|---|
-| directorio del store | `SNAPSTORE` | `store` |
-| binario de Chromium | `SNAPART_CHROME`, `CHROME_PATH` | `chrome` |
-| binario de single-file | `SNAPART_SINGLE_FILE` | `single_file` |
-| fichero de config | `SNAPART_CONFIG` | — |
+| Directorio del store | `SNAPSTORE` | `store` |
+| Binario de Chromium/Chrome | `SNAPART_CHROME`, `CHROME_PATH` | `chrome` |
+| Binario de `single-file-cli` | `SNAPART_SINGLE_FILE` | `single_file` |
+| Binario nativo Go (`snapview`) | `SNAPART_SNAPVIEW` | `snapview` |
+| Ruta de `config.json` | `SNAPART_CONFIG` | — |
 
-`config.json` en `$XDG_CONFIG_HOME/snapart/config.json` (Linux),
-`~/Library/Application Support/snapart/config.json` (macOS),
-`%LOCALAPPDATA%\snapart\config.json` (Windows).
+Ubicación por defecto de `config.json`:
+- **Linux**: `$XDG_CONFIG_HOME/snapart/config.json` (`~/.config/snapart/config.json`)
+- **macOS**: `~/Library/Application Support/snapart/config.json`
+- **Windows**: `%LOCALAPPDATA%\snapart\config.json`
 
 ```json
-{"store": "/srv/artifacts", "chrome": "/usr/bin/chromium"}
+{"store": "/srv/snapstore", "chrome": "/usr/bin/chromium"}
 ```
 
-## Modelo del store
+---
 
-```
-<store>/
-├── objects/ab/ab12…snap         # el artefacto (inmutable, nombre = id)
-├── refs/<url-slug>/latest.id    # qué id es "lo último" de esa URL
-├── refs/<url-slug>/<fecha>.id   # histórico de ids
-├── index.json                   # catálogo (regenerable)
-├── tmp/                         # escrituras en curso (mismo filesystem)
-└── .lock
-```
+## Cómo funciona por dentro
 
-`manifest.json` viaja dentro del artefacto, así que un `.snap` suelto es autodescriptivo:
-`show`, `verify` y `serve` funcionan sobre él sin store ni índice. Y como los objetos son
-inmutables y su nombre es su hash, replicarlos es un `copy` idempotente: no hay merges,
-ni versiones a medias, ni un objeto que pise a otro. Si se pierde `index.json`,
-`snapart reindex` lo reconstruye desde los objetos.
+1. **Formato `.snap` = ZIP (Deflate) + `manifest.json`**: al usar el directorio central del ZIP, servir cualquier fichero lee solo ese miembro sin descomprimir el paquete entero.
+2. **ID por contenido (`content-v1`)**: el nombre `objects/ab/ab12….snap` es el SHA-256 de los ficheros y campos de contenido (sin fecha ni etiquetas), así que dos capturas iguales **deduplican** automáticamente y replicar entre máquinas es idempotente.
+3. **Escritura atómica**: empaqueta en `tmp/` dentro del store, hace `fsync` y sustituye con `os.replace()`. Si se pierde `index.json`, `snapart reindex` lo reconstruye desde `objects/`.
 
-## Servir y ver
+### Rendimiento medido (sitio de 5,1 MB, 53 ficheros)
 
-```bash
-snapart open <ref>                               # extrae y abre el navegador (sin proceso residente)
-snapart view <ref> --open                        # servidor mínimo, arranque ~85 ms
-snapart serve <ref> --bind 0.0.0.0 --port 8790   # servidor completo, para red
-```
+| Modo | Arranque | Memoria (RSS) | Notas |
+|---|---:|---:|---|
+| **`snapview` (Go)** — `serve` / `view` / `catalog` | **~5 ms** | **~10 MB** | HTTP/1.1 keep-alive, `ETag`/`304`, `gzip` sin descomprimir (`OpenRaw`) |
+| **Python** — `view` | ~90 ms | ~23 MB | Fallback automático (`--python` para forzarlo) |
+| **Python** — `serve` / `catalog` | ~100 ms | ~25 MB | Solo stdlib, funciona en Linux, macOS y Windows |
+| **`open`** (sin servidor) | ~0,2 s | 0 tras abrir | Extrae a temporal y abre el navegador |
 
-Es un proceso normal: se puede poner detrás de un proxy inverso, en un contenedor
-(`FROM python:3-slim` + el script + el store) o en una unidad de systemd.
+---
 
-### Formato y coste medidos
+## Límites conocidos
 
-El `.snap` es un **ZIP con deflate** (método 8) y un `manifest.json` dentro: lo abre
-cualquier `unzip`/7-Zip. El artefacto **no se carga en memoria**: se lee solo el miembro
-pedido, así que un sitio de 5,1 MB ocupa lo mismo que una página de 529 KB.
+- Las capturas con `wget` (`--depth 2/3` o `--depth 1` sin `single-file-cli`) no ejecutan JavaScript: para SPAs complejas usa `--kind page` (1 página con Chromium) o un archivador WARC.
+- Los `.snap` no están cifrados ni firmados criptográficamente (`verify` garantiza integridad, no autenticidad).
+- Compresión Deflate (ZIP estándar) para máxima compatibilidad universal.
 
-| modo | arranque | RSS | por petición |
-|---|---|---|---|
-| `view` con **snapview** (Go) | **5,1 ms** | **9,7 MB** | 0,93 ms |
-| `view` (Python) | 93 ms | 25,2 MB | 1,00 ms |
-| `serve` (Python, LAN) | 104 ms | 25,8 MB | 3,9 ms |
-| `open` (extrae y sale) | 0,22 s | 26 MB pico, después 0 | — |
+## Documentación y estructura
 
-De los ~25 MB del modo Python, ~14 MB son el intérprete y ~6 MB la stdlib; el artefacto
-aporta 0. El servidor en Go (`go/`, binario `snapview`) sirve el mismo formato con HTTP/1.1
-keep-alive, `ETag`/`304` y `gzip` directo sin descomprimir el Deflate del ZIP: si `snapview`
-está en el `PATH` (o en `SNAPART_SNAPVIEW`), tanto `snapart view` como `snapart serve`
-delegan en él automáticamente (`--python` fuerza el servidor en Python). Binario estático
-de ~7 MB, sin dependencias.
-
-## Límites
-
-- Compresión deflate (ZIP). Un archivo frío puede añadir zstd por fuera.
-- `--kind site` no ejecuta JavaScript: las SPA salen vacías (usar un crawler WARC).
-- Sin cifrado ni firma: lo que sale del host se puede leer tal cual.
-
-## Documentación
-
-| documento | contenido |
+| Documento / ruta | Contenido |
 |---|---|
-| [docs/USAGE.md](docs/USAGE.md) | recetas: capturar, servir, mover, contenedor, uso desde agentes |
-| [docs/DESIGN.md](docs/DESIGN.md) | por qué ZIP, por qué el id es el contenido, atomicidad, alternativas descartadas |
-| [skill/SKILL.md](skill/SKILL.md) | la skill portable que leen los harnesses |
+| [docs/USAGE.md](docs/USAGE.md) | Recetas prácticas (captura, contenedor Docker, proxy inverso, mantenimiento) |
+| [docs/DESIGN.md](docs/DESIGN.md) | Decisiones de diseño, formato y alternativas descartadas |
+| [go/README.md](go/README.md) | Compilación y detalles del servidor nativo `snapview` |
+| [skill/SKILL.md](skill/SKILL.md) | Skill portable para harnesses de agentes |
 
-## Instalación desde el repositorio
-
-```bash
-git clone git@github.com:<usuario>/snapart.git
-cd snapart && ./install.sh
-snapart doctor && snapart selftest
-```
-
-## Estructura del repo
-
-```
+```text
 snapart/
-├── snapart                  # el CLI completo (un fichero, stdlib, ejecutable)
+├── snapart                  # CLI completo (Python 3 stdlib, un solo fichero)
+├── go/
+│   ├── main.go              # servidor nativo snapview (Go stdlib, sin dependencias)
+│   └── catalog.html         # interfaz web del catálogo (embebida en Go con go:embed)
 ├── skill/
-│   ├── SKILL.md             # skill portable unificada: captura + servido rápido
-│   └── scripts/
-│       ├── snapart          # runner del CLI (repo o PATH) + detecta snapview
-│       └── snapserve        # runner directo de servido rápido (Go snapview o Python)
-├── go/                      # visor nativo (snapview): ~5 ms y ~10 MB
-│   ├── main.go
-│   └── README.md
-├── docs/
-│   ├── DESIGN.md            # decisiones y límites
-│   └── USAGE.md             # recetas de uso
-├── install.sh               # instalador sin dependencias
-├── LICENSE                  # MIT
-└── README.md
+│   ├── SKILL.md             # skill unificada: captura + servido rápido
+│   └── scripts/             # runners portables (snapart y snapserve)
+├── assets/logo.svg          # logo semi-pixel two-tone
+├── tests/                   # pruebas unitarias y de integración (stdlib)
+├── docs/                    # DESIGN.md y USAGE.md
+└── install.sh               # instalador sin dependencias
 ```
 
-La skill es autocontenida en lo que puede serlo: si el harness copia sólo `skill/`, su
-`scripts/snapart` delega en el `snapart` del PATH; si el repo está clonado, usa el CLI
-del propio repo. Nunca hay dos copias del código que puedan divergir.
+## Licencia
+
+[MIT](LICENSE)
