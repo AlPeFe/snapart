@@ -64,8 +64,9 @@ scripts/snapart selftest    # 8/8 offline in an isolated temp store (never pollu
 ## Workflow 1 — Capture & verify (snap)
 
 ```bash
-scripts/snapart create https://example.com/article                 # 1 page -> self-contained HTML
-scripts/snapart create https://docs.example.com --kind site --level 1
+scripts/snapart create https://example.com/article                 # 1 page -> self-contained HTML (needs Chrome + single-file)
+scripts/snapart create https://example.com/article --kind site --level 0  # 1 page + assets via wget (no JS, includes CDNs)
+scripts/snapart create https://docs.example.com --kind site --level 1     # recursive static crawl
 scripts/snapart create https://example.com/local --from-dir ./out --kind site
 scripts/snapart ls                                                 # catalog
 scripts/snapart show <ref>                                         # full manifest.json
