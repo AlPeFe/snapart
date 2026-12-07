@@ -375,6 +375,74 @@ class SnapartTestCase(unittest.TestCase):
         self.assertEqual(mod._base_domain("es.novelcool.com"), "novelcool.com")
         self.assertEqual(mod._base_domain("docs.bbc.co.uk"), "bbc.co.uk")
 
+    def test_detect_entry_respects_allowed_set(self):
+        mod = load_snapart_module(self.store)
+        d = self.tmp / "entry_test"
+        d.mkdir()
+        (d / "index.html").write_text("<h1>a</h1>", encoding="utf-8")
+        (d / "real.html").write_text("<h1>b</h1>", encoding="utf-8")
+        self.assertEqual(mod.detect_entry(d, "https://example.com/", allowed={"real.html"}), "real.html")
+
+    def test_depth2_e2e_local_server_with_redirect(self):
+        if not shutil.which("wget"):
+            self.skipTest("requiere wget")
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        pages = {
+            "/portal/home.html": (
+                "<!doctype html><html><body>"
+                "<nav><a href='/portal/docs.html'>Docs</a><a href='/portal/about.html'>About</a></nav>"
+                "<main><a href='/portal/extra.html'>Extra</a></main>"
+                "</body></html>"
+            ),
+            "/portal/docs.html": "<!doctype html><h1>Documentacion</h1>",
+            "/portal/about.html": "<!doctype html><h1>Acerca</h1>",
+            "/portal/extra.html": "<!doctype html><h1>No deberia entrar con max-pages 3</h1>",
+        }
+
+        class LocalSite(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/start":
+                    self.send_response(302)
+                    self.send_header("Location", "/portal/home.html")
+                    self.end_headers()
+                    return
+                body = pages.get(self.path)
+                if body is None:
+                    self.send_error(404)
+                    return
+                raw = body.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), LocalSite)
+        port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{port}/start"
+            res = run_cli(self.store, "create", url, "--depth", "2", "--max-pages", "3")
+            self.assertIn("✓", res.stdout)
+            art_id = json.loads((self.store / "index.json").read_text(encoding="utf-8"))["artifacts"][0]["id"]
+            self.assertEqual(run_cli(self.store, "verify", art_id).returncode, 0)
+            obj = self.store / "objects" / art_id[:2] / f"{art_id}.snap"
+            with zipfile.ZipFile(obj) as zf:
+                m = json.loads(zf.read("manifest.json"))
+                paths = {f["path"] for f in m["files"]}
+            self.assertEqual(m["entry"], "portal/home.html")
+            self.assertIn("portal/home.html", paths)
+            self.assertIn("portal/docs.html", paths)
+            self.assertIn("portal/about.html", paths)
+            self.assertNotIn("portal/extra.html", paths)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

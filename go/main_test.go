@@ -176,8 +176,9 @@ func TestRawGzipETagAndServeMode(t *testing.T) {
 		t.Fatalf("decompressed mismatch: len %d != %d", len(gotBytes), len(bigHTML))
 	}
 
-	// 2) If-None-Match con el ETag -> 304 Not Modified sin cuerpo
+	// 2) If-None-Match con el ETag -> 304 Not Modified sin cuerpo y con Vary: Accept-Encoding
 	req304 := httptest.NewRequest(http.MethodGet, "/", nil)
+	req304.Header.Set("Accept-Encoding", "gzip")
 	req304.Header.Set("If-None-Match", etag)
 	rec304 := httptest.NewRecorder()
 	h.ServeHTTP(rec304, req304)
@@ -186,6 +187,32 @@ func TestRawGzipETagAndServeMode(t *testing.T) {
 	}
 	if rec304.Body.Len() != 0 {
 		t.Fatalf("304 returned %d bytes", rec304.Body.Len())
+	}
+	if !strings.Contains(rec304.Header().Get("Vary"), "Accept-Encoding") {
+		t.Fatalf("304 missing Vary: Accept-Encoding")
+	}
+
+	// 2b) Accept-Encoding: gzip;q=0.0 -> NO sirve gzip y devuelve ETag distinto al de gzip
+	reqNoGz := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqNoGz.Header.Set("Accept-Encoding", "gzip;q=0.0")
+	recNoGz := httptest.NewRecorder()
+	h.ServeHTTP(recNoGz, reqNoGz)
+	if recNoGz.Code != http.StatusOK {
+		t.Fatalf("q=0.0 code = %d, want 200", recNoGz.Code)
+	}
+	if recNoGz.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("q=0.0 unexpectedly returned Content-Encoding=%q", recNoGz.Header().Get("Content-Encoding"))
+	}
+	if recNoGz.Header().Get("ETag") == etag {
+		t.Fatalf("plain and gzip responses must not share identical strong ETag %q", etag)
+	}
+
+	// 2c) POST -> 405 Method Not Allowed
+	reqPost := httptest.NewRequest(http.MethodPost, "/", nil)
+	recPost := httptest.NewRecorder()
+	h.ServeHTTP(recPost, reqPost)
+	if recPost.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST code = %d, want 405", recPost.Code)
 	}
 
 	// 3) Modo serve 404 devuelve listado HTML con XSS escapado

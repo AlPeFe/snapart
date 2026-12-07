@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -382,13 +383,21 @@ func human(n int64) string {
 func acceptsGzip(r *http.Request) bool {
 	ae := strings.ToLower(r.Header.Get("Accept-Encoding"))
 	for _, part := range strings.Split(ae, ",") {
-		part = strings.TrimSpace(part)
-		if part == "gzip" || strings.HasPrefix(part, "gzip;") {
-			if strings.Contains(part, "q=0") && !strings.Contains(part, "q=0.") {
-				return false
-			}
-			return true
+		fields := strings.Split(part, ";")
+		coding := strings.TrimSpace(fields[0])
+		if coding != "gzip" {
+			continue
 		}
+		q := 1.0
+		for _, param := range fields[1:] {
+			kv := strings.SplitN(param, "=", 2)
+			if len(kv) == 2 && strings.TrimSpace(kv[0]) == "q" {
+				if parsed, err := strconv.ParseFloat(strings.TrimSpace(kv[1]), 64); err == nil {
+					q = parsed
+				}
+			}
+		}
+		return q > 0
 	}
 	return false
 }
@@ -404,11 +413,7 @@ func canServeRawGzip(f *zip.File) bool {
 
 var gzipHeader = [10]byte{0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff}
 
-func writeRawGzip(w io.Writer, f *zip.File) error {
-	raw, err := f.OpenRaw()
-	if err != nil {
-		return err
-	}
+func writeRawGzipBody(w io.Writer, raw io.Reader, f *zip.File) error {
 	if _, err := w.Write(gzipHeader[:]); err != nil {
 		return err
 	}
@@ -418,7 +423,7 @@ func writeRawGzip(w io.Writer, f *zip.File) error {
 	var trailer [8]byte
 	binary.LittleEndian.PutUint32(trailer[0:4], f.CRC32)
 	binary.LittleEndian.PutUint32(trailer[4:8], uint32(f.UncompressedSize64))
-	_, err = w.Write(trailer[:])
+	_, err := w.Write(trailer[:])
 	return err
 }
 
@@ -512,6 +517,11 @@ func handler(a *Artifact, opts ...serverOpts) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		rel := strings.Trim(r.URL.Path, "/")
 		w.Header().Set("Server", "snapview/"+version)
 
@@ -565,8 +575,17 @@ func handler(a *Artifact, opts ...serverOpts) http.Handler {
 		}
 
 		f := a.Index[name]
+		gzipEligible := canServeRawGzip(f)
+		useGzip := gzipEligible && acceptsGzip(r)
+		if gzipEligible {
+			w.Header().Add("Vary", "Accept-Encoding")
+		}
+
 		if sha, ok := a.Hashes[name]; ok {
 			etag := `"` + sha + `"`
+			if useGzip {
+				etag = `"` + sha + `-gzip"`
+			}
 			w.Header().Set("ETag", etag)
 			if etagMatches(r.Header.Get("If-None-Match"), etag) {
 				w.Header().Set("Cache-Control", cacheControl)
@@ -575,34 +594,45 @@ func handler(a *Artifact, opts ...serverOpts) http.Handler {
 			}
 		}
 
-		w.Header().Set("Content-Type", contentType(name))
-		w.Header().Set("Cache-Control", cacheControl)
-
-		if canServeRawGzip(f) {
-			w.Header().Add("Vary", "Accept-Encoding")
-			if acceptsGzip(r) {
-				w.Header().Set("Content-Encoding", "gzip")
-				w.Header().Set("Content-Length", fmt.Sprint(f.CompressedSize64+18))
-				if r.Method == http.MethodHead {
+		if useGzip {
+			var raw io.Reader
+			if r.Method != http.MethodHead {
+				var err error
+				raw, err = f.OpenRaw()
+				if err != nil {
+					http.Error(w, "no se pudo leer el miembro comprimido", http.StatusInternalServerError)
 					return
 				}
-				if err := writeRawGzip(w, f); err != nil {
-					log.Printf("aviso: fallo sirviendo gzip %s: %v", name, err)
-				}
+			}
+			w.Header().Set("Content-Type", contentType(name))
+			w.Header().Set("Cache-Control", cacheControl)
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Length", fmt.Sprint(f.CompressedSize64+18))
+			if r.Method == http.MethodHead {
 				return
 			}
+			if err := writeRawGzipBody(w, raw, f); err != nil {
+				log.Printf("aviso: fallo sirviendo gzip %s: %v", name, err)
+			}
+			return
 		}
 
+		var rc io.ReadCloser
+		if r.Method != http.MethodHead {
+			var err error
+			rc, err = f.Open()
+			if err != nil {
+				http.Error(w, "no se pudo descomprimir", http.StatusInternalServerError)
+				return
+			}
+			defer rc.Close()
+		}
+		w.Header().Set("Content-Type", contentType(name))
+		w.Header().Set("Cache-Control", cacheControl)
 		w.Header().Set("Content-Length", fmt.Sprint(f.UncompressedSize64))
 		if r.Method == http.MethodHead {
 			return
 		}
-		rc, err := f.Open()
-		if err != nil {
-			http.Error(w, "no se pudo descomprimir", http.StatusInternalServerError)
-			return
-		}
-		defer rc.Close()
 		n, _ := io.Copy(w, rc)
 		if n != int64(f.UncompressedSize64) {
 			log.Printf("aviso: %s servido incompleto (%d/%d)", name, n, f.UncompressedSize64)
@@ -722,7 +752,6 @@ func main() {
 func reorderArgs(args []string) []string {
 	withValue := map[string]bool{
 		"-port": true, "--port": true, "-bind": true, "--bind": true,
-		"-p": true,
 	}
 	var flags, pos []string
 	for i := 0; i < len(args); i++ {

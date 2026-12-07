@@ -34,7 +34,7 @@ if [ "$use_python" = 0 ]; then
         has_port=0
         for arg in "$@"; do
             case "$arg" in
-                --port|-port|--port=*|-port=*|-p) has_port=1; break ;;
+                --port|-port|--port=*|-port=*) has_port=1; break ;;
             esac
         done
         if [ "$has_port" = 1 ]; then
