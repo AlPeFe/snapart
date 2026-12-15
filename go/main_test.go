@@ -323,6 +323,20 @@ func TestCatalogHandler(t *testing.T) {
 	if rec404.Code != http.StatusNotFound {
 		t.Fatalf("/a/deadbeef code=%d, want 404", rec404.Code)
 	}
+
+	// 5) Fuentes autoalojadas embebidas en /__snapart/fonts/ y bloqueo de traversal
+	recFont := httptest.NewRecorder()
+	h.ServeHTTP(recFont, httptest.NewRequest(http.MethodGet, "/__snapart/fonts/ark-pixel-12px-latin.woff2", nil))
+	if recFont.Code != http.StatusOK || recFont.Header().Get("Content-Type") != "font/woff2" || !strings.HasPrefix(recFont.Body.String(), "wOF2") {
+		t.Fatalf("font serve failed: code=%d ct=%q", recFont.Code, recFont.Header().Get("Content-Type"))
+	}
+	for _, bad := range []string{"/__snapart/fonts/inexistente.woff2", "/__snapart/fonts/sub/a.woff2", "/__snapart/fonts/main.go"} {
+		recBad := httptest.NewRecorder()
+		h.ServeHTTP(recBad, httptest.NewRequest(http.MethodGet, bad, nil))
+		if recBad.Code != http.StatusNotFound {
+			t.Fatalf("%s code=%d, want 404", bad, recBad.Code)
+		}
+	}
 }
 
 func TestReorderArgs(t *testing.T) {

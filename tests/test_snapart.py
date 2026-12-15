@@ -476,8 +476,18 @@ class SnapartTestCase(unittest.TestCase):
             dl = urllib.request.urlopen(f"{base}/download/{art_id}.snap").read()
             self.assertTrue(dl.startswith(b"PK\x03\x04"))
 
+            # Fuentes autoalojadas servidas en /__snapart/fonts/
+            with urllib.request.urlopen(base + "/__snapart/fonts/ark-pixel-12px-latin.woff2") as resp:
+                self.assertEqual(resp.headers.get("Content-Type"), "font/woff2")
+                self.assertTrue(resp.read().startswith(b"wOF2"))
+
             # Path traversal y /a/<inexistente> rechazados con 404
-            for bad_url in (f"{base}/a/../../etc/passwd", f"{base}/a/deadbeef"):
+            for bad_url in (
+                f"{base}/a/../../etc/passwd",
+                f"{base}/a/deadbeef",
+                f"{base}/__snapart/fonts/../../etc/passwd",
+                f"{base}/__snapart/fonts/inexistente.woff2",
+            ):
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
                     urllib.request.urlopen(bad_url)
                 self.assertEqual(ctx.exception.code, 404)

@@ -10,7 +10,7 @@ package main
 import (
 	"archive/zip"
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -39,6 +39,9 @@ import (
 
 //go:embed catalog.html
 var catalogHTML []byte
+
+//go:embed fonts/*.woff2
+var fontsFS embed.FS
 
 const version = "1.0.0"
 
@@ -488,11 +491,15 @@ func renderIndexHTML(a *Artifact) string {
 	if len(short16) > 16 {
 		short16 = short16[:16]
 	}
-	return fmt.Sprintf(`<!doctype html><meta charset=utf-8><title>snapart %s</title>
-<style>body{background:#0e0f13;color:#e8eaf0;font:14px ui-sans-serif,system-ui;margin:0;padding:28px}
-a{color:#8b98ff;text-decoration:none}a:hover{text-decoration:underline}
-h1{font-size:18px;margin:0 0 4px}code{color:#9aa3b5}li{margin:2px 0;list-style:none}
-li span{color:#6b7488;font-size:12px;margin-left:8px}.meta{color:#9aa3b5;margin-bottom:16px;font-family:ui-monospace}</style>
+	return fmt.Sprintf(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>snapart %s</title>
+<style>:root{--bg:#d9dad3;--surface:#f4f4ef;--key-shadow:#b5b7ae;--ink:#1e1f1c;--ink-soft:#43453f;--muted:#676962;--accent:#2b7de9;--rule:rgba(28,29,26,.15)}
+@media(prefers-color-scheme:dark){:root{--bg:#161715;--surface:#20221e;--key-shadow:#0a0b09;--ink:#e8e9e3;--ink-soft:#b6b8b0;--muted:#82857c;--accent:#5aa2ff;--rule:rgba(235,236,230,.12)}}
+body{background:var(--bg);color:var(--ink);font:13.5px/1.5 "OpenMono",ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-ligatures:none;margin:0;padding:24px 28px}
+a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:3px}a:hover{color:var(--accent);text-decoration-color:var(--accent)}
+h1{font-size:18px;margin:0 0 6px}code{color:var(--ink-soft);font-variant-ligatures:normal}
+.meta{color:var(--muted);margin-bottom:16px;font-size:12px}
+ul{margin:0;padding:12px 16px;background:var(--surface);border:1px solid var(--rule);border-bottom:3px solid var(--key-shadow);border-radius:9px}
+li{margin:3px 0;list-style:none}li span{color:var(--muted);font-size:12px;margin-left:8px}</style>
 <h1>%s</h1>
 <div class="meta">%s · %d ficheros · %s · %s · id <code>%s</code></div>
 <ul>%s</ul>`,
@@ -894,6 +901,25 @@ func catalogHandler(pool *artifactPool, quiet bool) http.Handler {
 			w.Header().Set("Cache-Control", "no-store")
 			if r.Method != http.MethodHead {
 				w.Write(raw)
+			}
+			return
+		}
+		if strings.HasPrefix(p, "/__snapart/fonts/") {
+			name := strings.TrimPrefix(p, "/__snapart/fonts/")
+			if name == "" || strings.ContainsAny(name, `/\`) || !strings.HasSuffix(name, ".woff2") {
+				http.NotFound(w, r)
+				return
+			}
+			data, err := fontsFS.ReadFile("fonts/" + name)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "font/woff2")
+			w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			if r.Method != http.MethodHead {
+				w.Write(data)
 			}
 			return
 		}

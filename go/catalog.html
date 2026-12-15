@@ -5,137 +5,543 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>snapart — catálogo</title>
 <style>
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    padding: 24px 28px;
-    background: #0e0f13;
-    color: #e8eaf0;
-    font: 13.5px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif;
+  /* alpefe / polaper — Brand Tokens & Self-Hosted Typography */
+  @font-face {
+    font-family: "ArkPixel";
+    src: url("/__snapart/fonts/ark-pixel-12px-latin.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
   }
-  a { color: #8b98ff; text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #9aa3b5; }
+  @font-face {
+    font-family: "OpenMono";
+    src: url("/__snapart/fonts/OpenMono-Regular.woff2") format("woff2");
+    font-weight: 400;
+    font-stretch: 100%;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "OpenMono";
+    src: url("/__snapart/fonts/OpenMono-Medium.woff2") format("woff2");
+    font-weight: 500;
+    font-stretch: 100%;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "OpenMono";
+    src: url("/__snapart/fonts/OpenMono-Bold.woff2") format("woff2");
+    font-weight: 700;
+    font-stretch: 100%;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "OpenMono";
+    src: url("/__snapart/fonts/OpenMono-CondensedBold.woff2") format("woff2");
+    font-weight: 700;
+    font-stretch: 75%;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "OpenMono";
+    src: url("/__snapart/fonts/OpenMono-ExtraCondensedBold.woff2") format("woff2");
+    font-weight: 700;
+    font-stretch: 62.5%;
+    font-style: normal;
+    font-display: swap;
+  }
+
+  :root {
+    /* Light mode — Putty Stone */
+    --bg: #d9dad3;
+    --band-bg: #d3d4cd;
+    --surface: #f4f4ef;
+    --tile-bg: #f6f6f2;
+    --key-shadow: #b5b7ae;
+    --ink: #1e1f1c;
+    --ink-soft: #43453f;
+    --muted: #676962;
+    --accent: #2b7de9;
+    --led: #2aa36b;
+    --danger: #f25f3a;
+
+    --grid-line: rgba(28, 29, 26, 0.075);
+    --well: rgba(248, 249, 245, 0.54);
+    --well-border: rgba(255, 255, 255, 0.68);
+    --well-outline: rgba(28, 29, 26, 0.13);
+    --bezel: rgba(28, 29, 26, 0.16);
+    --bezel-hi: rgba(255, 255, 255, 0.85);
+    --tile-border: rgba(28, 29, 26, 0.14);
+    --rule: rgba(28, 29, 26, 0.15);
+    --rule-strong: rgba(28, 29, 26, 0.28);
+    --hover: rgba(28, 29, 26, 0.045);
+
+    /* Domain / stack micro-pills */
+    --pill-amber-bg: #f4d35e;  --pill-amber-ink: #1c190c;
+    --pill-coral-bg: #f58a6c;  --pill-coral-ink: #1c0f0c;
+    --pill-lime-bg: #a3e67a;   --pill-lime-ink: #111f0a;
+    --pill-sky-bg: #8cc8ff;    --pill-sky-ink: #0b1929;
+    --pill-teal-bg: #7ee0c6;   --pill-teal-ink: #0a1f1a;
+    --pill-violet-bg: #c6b5ff; --pill-violet-ink: #171029;
+    --pill-ink-bg: #262823;    --pill-ink-ink: #f4f5f0;
+
+    /* Typography */
+    --font-display: "ArkPixel", "OpenMono", ui-monospace, monospace;
+    --font-mono: "OpenMono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+    /* Radii */
+    --radius-xs: 4px;
+    --radius-sm: 6px;
+    --radius-md: 9px;
+    --radius-lg: 13px;
+    --radius-full: 9999px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #161715;
+      --band-bg: #111210;
+      --surface: #20221e;
+      --tile-bg: #1d1f1c;
+      --key-shadow: #0a0b09;
+      --ink: #e8e9e3;
+      --ink-soft: #b6b8b0;
+      --muted: #82857c;
+      --accent: #5aa2ff;
+      --led: #49d18e;
+      --danger: #f25f3a;
+
+      --grid-line: rgba(235, 236, 230, 0.055);
+      --well: rgba(34, 36, 32, 0.78);
+      --well-border: rgba(255, 255, 255, 0.08);
+      --well-outline: rgba(235, 236, 230, 0.14);
+      --bezel: rgba(235, 236, 230, 0.15);
+      --bezel-hi: rgba(255, 255, 255, 0.07);
+      --tile-border: rgba(235, 236, 230, 0.14);
+      --rule: rgba(235, 236, 230, 0.12);
+      --rule-strong: rgba(235, 236, 230, 0.24);
+      --hover: rgba(235, 236, 230, 0.045);
+
+      --pill-ink-bg: #e8e9e3;
+      --pill-ink-ink: #141513;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --bg: #161715;
+    --band-bg: #111210;
+    --surface: #20221e;
+    --tile-bg: #1d1f1c;
+    --key-shadow: #0a0b09;
+    --ink: #e8e9e3;
+    --ink-soft: #b6b8b0;
+    --muted: #82857c;
+    --accent: #5aa2ff;
+    --led: #49d18e;
+    --danger: #f25f3a;
+
+    --grid-line: rgba(235, 236, 230, 0.055);
+    --well: rgba(34, 36, 32, 0.78);
+    --well-border: rgba(255, 255, 255, 0.08);
+    --well-outline: rgba(235, 236, 230, 0.14);
+    --bezel: rgba(235, 236, 230, 0.15);
+    --bezel-hi: rgba(255, 255, 255, 0.07);
+    --tile-border: rgba(235, 236, 230, 0.14);
+    --rule: rgba(235, 236, 230, 0.12);
+    --rule-strong: rgba(235, 236, 230, 0.24);
+    --hover: rgba(235, 236, 230, 0.045);
+
+    --pill-ink-bg: #e8e9e3;
+    --pill-ink-ink: #141513;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 400 13px/1.5 var(--font-mono);
+    font-variant-ligatures: none;
+    min-height: 100vh;
+  }
+
+  a {
+    color: var(--ink);
+    text-decoration: underline;
+    text-decoration-color: var(--rule-strong);
+    text-underline-offset: 3px;
+  }
+  a:hover {
+    color: var(--accent);
+    text-decoration-color: var(--accent);
+  }
+  a:focus-visible, input:focus-visible, select:focus-visible, button:focus-visible {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+
+  code, pre {
+    font-family: var(--font-mono);
+    font-variant-ligatures: normal;
+    font-size: 12px;
+    color: var(--ink-soft);
+  }
+
+  /* Top architectural grid band */
+  .band {
+    background-color: var(--band-bg);
+    background-image:
+      linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+    background-size: 24px 24px;
+    border-bottom: 1px solid var(--rule);
+    padding: 18px 24px;
+  }
+
+  .wrap {
+    max-width: 1240px;
+    margin: 0 auto;
+  }
 
   header {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 16px;
+    gap: 12px;
   }
-  h1 { margin: 0; font-size: 18px; font-weight: 600; }
-  .summary { color: #9aa3b5; font-family: ui-monospace, monospace; font-size: 12px; }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .brand-icon {
+    width: 36px;
+    height: 36px;
+    flex: 0 0 auto;
+    border-radius: var(--radius-md);
+    background: var(--pill-sky-bg);
+    border-bottom: 2px solid var(--key-shadow);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .brand-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 400;
+    letter-spacing: 0.4px;
+    line-height: 1.1;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-stretch: 75%;
+    font-size: 10.5px;
+    line-height: 1;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    padding: 3px 6px;
+    border-radius: var(--radius-xs);
+    white-space: nowrap;
+  }
+  .pill-sky { background: var(--pill-sky-bg); color: var(--pill-sky-ink); }
+  .pill-amber { background: var(--pill-amber-bg); color: var(--pill-amber-ink); }
+  .pill-coral { background: var(--pill-coral-bg); color: var(--pill-coral-ink); }
+  .pill-ink { background: var(--pill-ink-bg); color: var(--pill-ink-ink); }
+
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 3px;
+  }
+  .led {
+    width: 7px;
+    height: 7px;
+    border-radius: var(--radius-full);
+    background: var(--led);
+    flex: 0 0 auto;
+  }
+  .led.err { background: var(--danger); }
+
+  main {
+    padding: 20px 24px 32px;
+  }
 
   .controls {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
     margin-bottom: 14px;
   }
+
   input, select, button {
-    background: #171921;
-    color: #e8eaf0;
-    border: 1px solid #2b2f3d;
-    border-radius: 5px;
-    padding: 6px 10px;
-    font: inherit;
-    font-size: 13px;
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--bezel);
+    border-bottom: 2px solid var(--key-shadow);
+    border-radius: var(--radius-sm);
+    padding: 7px 10px;
+    font: 500 12.5px/1.2 var(--font-mono);
+    font-variant-ligatures: none;
+    transition: transform 80ms ease, border-color 120ms ease, background-color 120ms ease;
   }
-  input { flex: 1; min-width: 220px; max-width: 420px; }
-  input:focus, select:focus { outline: none; border-color: #8b98ff; }
-  button { cursor: pointer; }
-  button:hover { border-color: #505772; }
+  input {
+    flex: 1 1 240px;
+    min-width: 180px;
+    max-width: 460px;
+    border-bottom-width: 1px;
+    box-shadow: inset 0 1px 0 var(--bezel-hi);
+  }
+  input::placeholder { color: var(--muted); }
+  button {
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-size: 12.5px;
+    cursor: pointer;
+    user-select: none;
+  }
+  button:hover:not(:disabled), select:hover:not(:disabled) {
+    border-color: var(--rule-strong);
+    background: var(--tile-bg);
+  }
+  button:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .btn-primary {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  /* Recessed well for the table */
+  .well {
+    background: var(--well);
+    border: 1px solid var(--well-outline);
+    box-shadow: inset 0 1px 0 var(--well-border);
+    border-radius: var(--radius-lg);
+    padding: 6px;
+  }
 
   .table-wrap {
     overflow-x: auto;
-    border: 1px solid #232734;
-    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--tile-border);
+    border-bottom: 3px solid var(--key-shadow);
+    border-radius: var(--radius-md);
   }
+
   table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 13px;
+    font-size: 12.5px;
   }
   th {
     text-align: left;
-    padding: 8px 10px;
-    background: #14161d;
-    color: #9aa3b5;
-    font-weight: 600;
-    font-size: 11.5px;
+    padding: 9px 11px;
+    background: var(--tile-bg);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-stretch: 75%;
+    font-size: 11px;
     text-transform: uppercase;
-    letter-spacing: 0.4px;
-    border-bottom: 1px solid #232734;
+    letter-spacing: 0.6px;
+    border-bottom: 1px solid var(--rule);
     white-space: nowrap;
   }
   td {
-    padding: 8px 10px;
-    border-bottom: 1px solid #1b1e28;
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--rule);
     vertical-align: top;
   }
   tr:last-child td { border-bottom: 0; }
-  tr:hover td { background: #141720; }
-  .num { text-align: right; white-space: nowrap; font-family: ui-monospace, monospace; font-size: 12px; }
-  .muted { color: #7e879b; font-size: 12px; }
-  .url-cell { max-width: 460px; word-break: break-all; }
-  .label { font-weight: 600; color: #f0f2f8; margin-right: 6px; }
-  .tags { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
-  .tag {
-    font-size: 11px;
-    color: #b4bdd4;
-    background: #1c202c;
-    border: 1px solid #2c3142;
-    border-radius: 4px;
-    padding: 0 5px;
+  tbody tr:hover td { background: var(--hover); }
+
+  .num {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
-  .actions { white-space: nowrap; font-size: 12px; }
-  .actions a { margin-right: 8px; }
-  .empty { padding: 32px; text-align: center; color: #7e879b; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .url-cell { max-width: 440px; word-break: break-word; }
+  .label {
+    font-weight: 700;
+    color: var(--ink);
+    margin-right: 6px;
+  }
+  .tags {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .tag {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--ink-soft);
+    background: var(--tile-bg);
+    border: 1px solid var(--tile-border);
+    border-radius: var(--radius-xs);
+    padding: 1px 5px;
+  }
+  .actions {
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  .actions a {
+    margin-right: 9px;
+    font-weight: 500;
+  }
+  .actions a:last-child { margin-right: 0; }
+
+  .empty {
+    padding: 28px 16px;
+    text-align: center;
+    color: var(--muted);
+  }
+  .empty .err-msg { color: var(--danger); margin-bottom: 10px; }
+
+  @media (max-width: 640px) {
+    .band { padding: 14px 16px; }
+    main { padding: 16px 16px 24px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
 </style>
 </head>
 <body>
-  <header>
-    <h1>snapart — catálogo</h1>
-    <div class="summary" id="summary">Cargando…</div>
-  </header>
-
-  <div class="controls">
-    <input id="q" type="search" placeholder="Filtrar por URL, label, ID o tag…">
-    <select id="sort" aria-label="Ordenar por">
-      <option value="created">Fecha (recientes)</option>
-      <option value="size">Tamaño (.snap)</option>
-      <option value="files">Ficheros</option>
-      <option value="url">URL (A–Z)</option>
-    </select>
-    <button id="reload" type="button">Recargar</button>
+  <div class="band">
+    <div class="wrap">
+      <header>
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--pill-sky-ink)" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <line x1="3" y1="8" x2="21" y2="8"/>
+              <polyline points="8,13 8,11 10,11"/>
+              <polyline points="14,11 16,11 16,13"/>
+              <polyline points="8,15 8,17 10,17"/>
+              <polyline points="14,17 16,17 16,15"/>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-title">
+              <h1>snapart</h1>
+              <span class="pill pill-sky">ARC</span>
+            </div>
+            <div class="status">
+              <span class="led" id="led" aria-hidden="true"></span>
+              <span id="summary">Cargando…</span>
+            </div>
+          </div>
+        </div>
+        <button id="theme-toggle" type="button" aria-label="Cambiar tema">Tema: auto</button>
+      </header>
+    </div>
   </div>
 
-  <div class="table-wrap">
-    <table id="catalog-table">
-      <thead>
-        <tr>
-          <th>Fecha</th>
-          <th>Artefacto / URL</th>
-          <th>Tipo</th>
-          <th class="num">Ficheros</th>
-          <th class="num">Comprimido</th>
-          <th class="num">Original</th>
-          <th>ID</th>
-          <th>Acciones</th>
-        </tr>
-      </thead>
-      <tbody id="rows">
-        <tr><td colspan="8" class="empty">Cargando…</td></tr>
-      </tbody>
-    </table>
-  </div>
+  <main>
+    <div class="wrap">
+      <div class="controls">
+        <input id="q" type="search" placeholder="Filtrar por URL, label, ID o tag…">
+        <select id="sort" aria-label="Ordenar por">
+          <option value="created">Fecha (recientes)</option>
+          <option value="size">Tamaño (.snap)</option>
+          <option value="files">Ficheros</option>
+          <option value="url">URL (A–Z)</option>
+        </select>
+        <button id="reload" class="btn-primary" type="button">Recargar</button>
+      </div>
+
+      <div class="well">
+        <div class="table-wrap">
+          <table id="catalog-table">
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Artefacto / URL</th>
+                <th>Tipo</th>
+                <th class="num">Ficheros</th>
+                <th class="num">Comprimido</th>
+                <th class="num">Original</th>
+                <th>ID</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="rows">
+              <tr><td colspan="8" class="empty">Cargando…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
 
 <script>
 (() => {
   let artifacts = [];
   const $ = (id) => document.getElementById(id);
+
+  // Theme switcher (auto -> light -> dark)
+  const THEME_KEY = "snapart-theme";
+  const modes = ["auto", "light", "dark"];
+  const labels = { auto: "Tema: auto", light: "Tema: claro", dark: "Tema: oscuro" };
+
+  function applyTheme(mode) {
+    const root = document.documentElement;
+    if (mode === "light" || mode === "dark") {
+      root.setAttribute("data-theme", mode);
+    } else {
+      root.removeAttribute("data-theme");
+      mode = "auto";
+    }
+    $("theme-toggle").textContent = labels[mode];
+    try { localStorage.setItem(THEME_KEY, mode); } catch (_) {}
+  }
+
+  let savedTheme = "auto";
+  try { savedTheme = localStorage.getItem(THEME_KEY) || "auto"; } catch (_) {}
+  if (!modes.includes(savedTheme)) savedTheme = "auto";
+  applyTheme(savedTheme);
+
+  $("theme-toggle").onclick = () => {
+    const cur = document.documentElement.getAttribute("data-theme") || "auto";
+    const next = modes[(modes.indexOf(cur) + 1) % modes.length];
+    applyTheme(next);
+  };
 
   function human(bytes) {
     let n = Number(bytes || 0);
@@ -151,6 +557,12 @@
   function entryHref(a) {
     const e = (a.entry || "").replace(/^\/+/, "");
     return e ? `/a/${a.id}/${encodeURI(e)}` : `/a/${a.id}/`;
+  }
+
+  function kindPillClass(kind) {
+    if (kind === "page") return "pill pill-amber";
+    if (kind === "site") return "pill pill-sky";
+    return "pill pill-coral";
   }
 
   function render() {
@@ -170,7 +582,8 @@
     const tbody = $("rows");
     tbody.innerHTML = "";
     if (!list.length) {
-      tbody.innerHTML = `<tr><td colspan="8" class="empty">Sin artefactos</td></tr>`;
+      const msg = q ? "Sin coincidencias para el filtro actual." : "Store vacío. Crea una captura con snapart create <url>.";
+      tbody.innerHTML = `<tr><td colspan="8" class="empty">${msg}</td></tr>`;
       return;
     }
 
@@ -213,7 +626,10 @@
       tr.appendChild(tdUrl);
 
       const tdKind = document.createElement("td");
-      tdKind.textContent = a.kind || "-";
+      const pill = document.createElement("span");
+      pill.className = kindPillClass(a.kind);
+      pill.textContent = a.kind || "-";
+      tdKind.appendChild(pill);
       tr.appendChild(tdKind);
 
       const tdFiles = document.createElement("td");
@@ -257,15 +673,19 @@
   }
 
   async function load() {
+    $("led").classList.remove("err");
     try {
       const r = await fetch("/__snapart/catalog.json", { cache: "no-store" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       artifacts = d.artifacts || [];
       $("summary").textContent =
         `${d.count || artifacts.length} artefactos · ${human(d.total_packed_bytes)} en disco (${human(d.total_raw_bytes)} sin comprimir) · ${d.store || ""}`;
       render();
     } catch (e) {
-      $("summary").textContent = `Error: ${e}`;
+      $("led").classList.add("err");
+      $("summary").textContent = `Error al cargar el catálogo: ${e.message || e}`;
+      $("rows").innerHTML = `<tr><td colspan="8" class="empty"><div class="err-msg">No se pudo leer /__snapart/catalog.json</div><button type="button" onclick="location.reload()">Reintentar</button></td></tr>`;
     }
   }
 

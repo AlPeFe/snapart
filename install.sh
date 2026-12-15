@@ -38,6 +38,11 @@ if [ -f "$SRC/go/catalog.html" ]; then
   cp "$SRC/go/catalog.html" "$DATA_DIR/catalog.html"
   echo "✓ catálogo   $DATA_DIR/catalog.html"
 fi
+if [ -d "$SRC/go/fonts" ]; then
+  mkdir -p "$DATA_DIR/fonts"
+  cp "$SRC/go/fonts/"*.woff2 "$DATA_DIR/fonts/"
+  echo "✓ fuentes    $DATA_DIR/fonts"
+fi
 
 if [ "$DO_SKILL" = 1 ]; then
   if [ -z "$SKILL_DIRS" ]; then

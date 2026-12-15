@@ -908,11 +908,15 @@ def make_handler(artifact: Path, base_path: str, quiet: bool = False):
             url_txt = _html.escape(str(m.get("url", "local")))
             kind_txt = _html.escape(str(m.get("kind", "")))
             created_txt = _html.escape(str(m.get("created", "")))
-            html = f"""<!doctype html><meta charset=utf-8><title>snapart {title_id}</title>
-<style>body{{background:#0e0f13;color:#e8eaf0;font:14px ui-sans-serif,system-ui;margin:0;padding:28px}}
-a{{color:#8b98ff;text-decoration:none}}a:hover{{text-decoration:underline}}
-h1{{font-size:18px;margin:0 0 4px}}code{{color:#9aa3b5}}li{{margin:2px 0;list-style:none}}
-li span{{color:#6b7488;font-size:12px;margin-left:8px}}.meta{{color:#9aa3b5;margin-bottom:16px;font-family:ui-monospace}}</style>
+            html = f"""<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>snapart {title_id}</title>
+<style>:root{{--bg:#d9dad3;--surface:#f4f4ef;--key-shadow:#b5b7ae;--ink:#1e1f1c;--ink-soft:#43453f;--muted:#676962;--accent:#2b7de9;--rule:rgba(28,29,26,.15)}}
+@media(prefers-color-scheme:dark){{:root{{--bg:#161715;--surface:#20221e;--key-shadow:#0a0b09;--ink:#e8e9e3;--ink-soft:#b6b8b0;--muted:#82857c;--accent:#5aa2ff;--rule:rgba(235,236,230,.12)}}}}
+body{{background:var(--bg);color:var(--ink);font:13.5px/1.5 "OpenMono",ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-ligatures:none;margin:0;padding:24px 28px}}
+a{{color:var(--ink);text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:3px}}a:hover{{color:var(--accent);text-decoration-color:var(--accent)}}
+h1{{font-size:18px;margin:0 0 6px}}code{{color:var(--ink-soft);font-variant-ligatures:normal}}
+.meta{{color:var(--muted);margin-bottom:16px;font-size:12px}}
+ul{{margin:0;padding:12px 16px;background:var(--surface);border:1px solid var(--rule);border-bottom:3px solid var(--key-shadow);border-radius:9px}}
+li{{margin:3px 0;list-style:none}}li span{{color:var(--muted);font-size:12px;margin-left:8px}}</style>
 <h1>{url_txt}</h1>
 <div class="meta">{kind_txt} · {m['files_count']} ficheros · {human(m['total_bytes'])} · {created_txt} · id <code>{short_id}</code></div>
 <ul>{rows}</ul>"""
@@ -1009,9 +1013,12 @@ def _resolve_store_artifact(aid: str) -> Path | None:
     return hits[0] if len(hits) == 1 else None
 
 
-_CATALOG_FALLBACK_HTML = """<!doctype html><meta charset=utf-8><title>snapart — catálogo</title>
-<style>body{background:#0e0f13;color:#e8eaf0;font:13.5px ui-sans-serif,system-ui;margin:0;padding:24px}
-a{color:#8b98ff;text-decoration:none}table{width:100%;border-collapse:collapse}th,td{padding:6px 8px;border-bottom:1px solid #232734;text-align:left}</style>
+_CATALOG_FALLBACK_HTML = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>snapart — catálogo</title>
+<style>:root{--bg:#d9dad3;--surface:#f4f4ef;--key-shadow:#b5b7ae;--ink:#1e1f1c;--muted:#676962;--accent:#2b7de9;--rule:rgba(28,29,26,.15)}
+@media(prefers-color-scheme:dark){:root{--bg:#161715;--surface:#20221e;--key-shadow:#0a0b09;--ink:#e8e9e3;--muted:#82857c;--accent:#5aa2ff;--rule:rgba(235,236,230,.12)}}
+body{background:var(--bg);color:var(--ink);font:13px/1.5 "OpenMono",ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-ligatures:none;margin:0;padding:24px}
+a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:3px}a:hover{color:var(--accent);text-decoration-color:var(--accent)}
+table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--rule);border-bottom:3px solid var(--key-shadow)}th,td{padding:8px 10px;border-bottom:1px solid var(--rule);text-align:left}</style>
 <h1>snapart — catálogo</h1><table id="catalog-table"><tbody id=out><tr><td>Cargando…</td></tr></tbody></table>
 <script>fetch('/__snapart/catalog.json').then(r=>r.json()).then(d=>{const out=document.getElementById('out');out.textContent='';const list=d.artifacts||[];if(!list.length){const tr=document.createElement('tr');const td=document.createElement('td');td.textContent='Store vacío';tr.appendChild(td);out.appendChild(tr);return;}for(const a of list){const tr=document.createElement('tr');const td1=document.createElement('td');td1.textContent=String(a.created||'').slice(0,16).replace('T',' ');const td2=document.createElement('td');const lk=document.createElement('a');lk.href='/a/'+a.id+'/'+encodeURI((a.entry||'').replace(/^\\/+/,''));lk.textContent=a.label||a.url||'local';td2.appendChild(lk);const td3=document.createElement('td');td3.textContent=(a.files_count||0)+' fich';const td4=document.createElement('td');td4.textContent=String(a.id||'').slice(0,12);tr.append(td1,td2,td3,td4);out.appendChild(tr);}});</script>"""
 
@@ -1025,6 +1032,20 @@ def _load_catalog_html() -> bytes:
             except OSError:
                 pass
     return _CATALOG_FALLBACK_HTML.encode("utf-8")
+
+
+def _load_catalog_font(name: str) -> bytes | None:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.woff2", name):
+        return None
+    here = Path(__file__).resolve().parent
+    for d in (here / "go" / "fonts", here / "fonts", _xdg("data", "snapart") / "fonts"):
+        cand = d / name
+        if cand.is_file():
+            try:
+                return cand.read_bytes()
+            except OSError:
+                pass
+    return None
 
 
 def _peek_manifest(path: Path) -> dict:
@@ -1163,6 +1184,19 @@ def make_catalog_handler(quiet: bool = False):
                 self.end_headers()
                 if not head_only:
                     self.wfile.write(body)
+                return
+            if raw_path.startswith("/__snapart/fonts/"):
+                font_name = raw_path[len("/__snapart/fonts/"):]
+                data = _load_catalog_font(font_name)
+                if data is None:
+                    return self.send_error(404, "fuente no encontrada")
+                self.send_response(200)
+                self.send_header("Content-Type", "font/woff2")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(data)
                 return
             m_dl = re.fullmatch(r"/download/([0-9a-f]{4,64})\.snap", raw_path.lower())
             if m_dl:

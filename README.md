@@ -1,20 +1,18 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="snapart" width="420">
+  <img src="assets/logo.svg" alt="snapart — ARC Systems & Archives" width="460">
 </p>
 
 <p align="center">
-  <strong>Guarda cualquier página o sitio web en un único fichero <code>.snap</code> — verificable, portable y listo para abrir sin conexión ni descomprimir.</strong>
+  <strong>Archivador web en un único fichero <code>.snap</code> (ZIP + <code>manifest.json</code> + SHA-256) para consultar sin conexión ni descomprimir.</strong>
 </p>
 
 <p align="center">
   <a href="https://github.com/AlPeFe/snapart/actions/workflows/ci.yml">
     <img src="https://github.com/AlPeFe/snapart/actions/workflows/ci.yml/badge.svg" alt="CI">
   </a>
-  <img src="https://img.shields.io/badge/python-3.10%2B-2563EB" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/go-snapview%20opcional-38BDF8" alt="Go snapview opcional">
-  <img src="https://img.shields.io/badge/dependencias-0-2563EB" alt="Cero dependencias">
+  <img src="https://img.shields.io/badge/python-3.10%2B-161715?labelColor=8cc8ff" alt="Python 3.10+">
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/licencia-MIT-38BDF8" alt="Licencia MIT">
+    <img src="https://img.shields.io/badge/licencia-MIT-161715?labelColor=2aa36b" alt="Licencia MIT">
   </a>
 </p>
 
@@ -195,11 +193,12 @@ snapart/
 ├── snapart                  # CLI completo (Python 3 stdlib, un solo fichero)
 ├── go/
 │   ├── main.go              # servidor nativo snapview (Go stdlib, sin dependencias)
-│   └── catalog.html         # interfaz web del catálogo (embebida en Go con go:embed)
+│   ├── catalog.html         # interfaz web del catálogo (embebida en Go con go:embed)
+│   └── fonts/               # tipografía autoalojada (Ark Pixel 12px + OpenMono .woff2)
 ├── skill/
 │   ├── SKILL.md             # skill unificada: captura + servido rápido
 │   └── scripts/             # runners portables (snapart y snapserve)
-├── assets/logo.svg          # logo semi-pixel two-tone
+├── assets/logo.svg          # cabecera y emblema (línea ARC)
 ├── tests/                   # pruebas unitarias y de integración (stdlib)
 ├── docs/                    # DESIGN.md y USAGE.md
 └── install.sh               # instalador sin dependencias

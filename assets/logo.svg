@@ -1,141 +1,125 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 432 104" width="432" height="104" shape-rendering="crispEdges" role="img" aria-label="snapart">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 112" width="460" height="112" role="img" aria-label="snapart — ARC Systems &amp; Archives">
   <title>snapart</title>
-  <g id="emblem">
-    <rect x="24" y="12" width="50" height="5" fill="#2563EB"/>
-    <rect x="19" y="17" width="55" height="5" fill="#2563EB"/>
-    <rect x="74" y="17" width="5" height="5" fill="#38BDF8"/>
-    <rect x="14" y="22" width="10" height="5" fill="#2563EB"/>
-    <rect x="24" y="22" width="40" height="5" fill="#38BDF8"/>
-    <rect x="64" y="22" width="10" height="5" fill="#2563EB"/>
-    <rect x="74" y="22" width="10" height="5" fill="#38BDF8"/>
-    <rect x="14" y="27" width="10" height="5" fill="#2563EB"/>
-    <rect x="24" y="27" width="5" height="5" fill="#38BDF8"/>
-    <rect x="64" y="27" width="10" height="5" fill="#2563EB"/>
-    <rect x="74" y="27" width="15" height="5" fill="#38BDF8"/>
-    <rect x="14" y="32" width="10" height="5" fill="#2563EB"/>
-    <rect x="24" y="32" width="5" height="5" fill="#38BDF8"/>
-    <rect x="64" y="32" width="30" height="5" fill="#2563EB"/>
-    <rect x="14" y="37" width="10" height="5" fill="#2563EB"/>
-    <rect x="44" y="37" width="20" height="5" fill="#38BDF8"/>
-    <rect x="84" y="37" width="10" height="5" fill="#2563EB"/>
-    <rect x="14" y="42" width="10" height="5" fill="#2563EB"/>
-    <rect x="39" y="42" width="5" height="5" fill="#38BDF8"/>
-    <rect x="44" y="42" width="20" height="5" fill="#2563EB"/>
-    <rect x="64" y="42" width="5" height="5" fill="#38BDF8"/>
-    <rect x="84" y="42" width="10" height="5" fill="#2563EB"/>
-    <rect x="14" y="47" width="10" height="5" fill="#2563EB"/>
-    <rect x="34" y="47" width="5" height="5" fill="#38BDF8"/>
-    <rect x="39" y="47" width="5" height="5" fill="#2563EB"/>
-    <rect x="44" y="47" width="10" height="5" fill="#38BDF8"/>
-    <rect x="54" y="47" width="15" height="5" fill="#2563EB"/>
-    <rect x="69" y="47" width="5" height="5" fill="#38BDF8"/>
-    <rect x="84" y="47" width="10" height="5" fill="#2563EB"/>
-    <rect x="14" y="52" width="10" height="5" fill="#2563EB"/>
-    <rect x="34" y="52" width="5" height="5" fill="#38BDF8"/>
-    <rect x="39" y="52" width="5" height="5" fill="#2563EB"/>
-    <rect x="44" y="52" width="5" height="5" fill="#38BDF8"/>
-    <rect x="54" y="52" width="15" height="5" fill="#2563EB"/>
-    <rect x="69" y="52" width="5" height="5" fill="#38BDF8"/>
-    <rect x="84" y="52" width="10" height="5" fill="#2563EB"/>
-    <rect x="14" y="57" width="10" height="5" fill="#2563EB"/>
-    <rect x="34" y="57" width="5" height="5" fill="#38BDF8"/>
-    <rect x="39" y="57" width="30" height="5" fill="#2563EB"/>
-    <rect x="69" y="57" width="5" height="5" fill="#38BDF8"/>
-    <rect x="84" y="57" width="10" height="5" fill="#2563EB"/>
-    <rect x="14" y="62" width="10" height="5" fill="#2563EB"/>
-    <rect x="39" y="62" width="5" height="5" fill="#38BDF8"/>
-    <rect x="44" y="62" width="20" height="5" fill="#2563EB"/>
-    <rect x="64" y="62" width="5" height="5" fill="#38BDF8"/>
-    <rect x="84" y="62" width="10" height="5" fill="#2563EB"/>
-    <rect x="14" y="67" width="10" height="5" fill="#2563EB"/>
-    <rect x="44" y="67" width="20" height="5" fill="#38BDF8"/>
-    <rect x="84" y="67" width="10" height="5" fill="#2563EB"/>
-    <rect x="14" y="72" width="10" height="5" fill="#2563EB"/>
-    <rect x="84" y="72" width="10" height="5" fill="#2563EB"/>
-    <rect x="14" y="77" width="10" height="5" fill="#2563EB"/>
-    <rect x="34" y="77" width="10" height="5" fill="#38BDF8"/>
-    <rect x="49" y="77" width="10" height="5" fill="#38BDF8"/>
-    <rect x="64" y="77" width="10" height="5" fill="#38BDF8"/>
-    <rect x="84" y="77" width="10" height="5" fill="#2563EB"/>
-    <rect x="19" y="82" width="70" height="5" fill="#2563EB"/>
-    <rect x="24" y="87" width="60" height="5" fill="#2563EB"/>
+
+  <!-- Tactile bottom bezel (3px key-shadow) -->
+  <rect x="2" y="5" width="456" height="105" rx="16" fill="#0a0b09"/>
+  <!-- Anodized Charcoal cartridge frame -->
+  <rect x="2" y="2" width="456" height="104" rx="16" fill="#161715" stroke="#20221e" stroke-width="1.5"/>
+
+  <!-- Subtle architectural grid lines -->
+  <g stroke="#1d1f1c" stroke-width="1">
+    <line x1="2" y1="28" x2="458" y2="28"/>
+    <line x1="2" y1="54" x2="458" y2="54"/>
+    <line x1="2" y1="80" x2="458" y2="80"/>
+    <line x1="112" y1="2" x2="112" y2="106"/>
   </g>
-  <g id="wordmark">
-    <rect x="120" y="24" width="30" height="6" fill="#2563EB"/>
-    <rect x="114" y="30" width="12" height="6" fill="#2563EB"/>
-    <rect x="114" y="36" width="12" height="6" fill="#2563EB"/>
-    <rect x="120" y="42" width="24" height="6" fill="#2563EB"/>
-    <rect x="138" y="48" width="12" height="6" fill="#2563EB"/>
-    <rect x="138" y="54" width="12" height="6" fill="#2563EB"/>
-    <rect x="114" y="60" width="30" height="6" fill="#2563EB"/>
-    <rect x="158" y="24" width="12" height="6" fill="#2563EB"/>
-    <rect x="182" y="24" width="12" height="6" fill="#2563EB"/>
-    <rect x="158" y="30" width="18" height="6" fill="#2563EB"/>
-    <rect x="182" y="30" width="12" height="6" fill="#2563EB"/>
-    <rect x="158" y="36" width="36" height="6" fill="#2563EB"/>
-    <rect x="158" y="42" width="12" height="6" fill="#2563EB"/>
-    <rect x="176" y="42" width="18" height="6" fill="#2563EB"/>
-    <rect x="158" y="48" width="12" height="6" fill="#2563EB"/>
-    <rect x="182" y="48" width="12" height="6" fill="#2563EB"/>
-    <rect x="158" y="54" width="12" height="6" fill="#2563EB"/>
-    <rect x="182" y="54" width="12" height="6" fill="#2563EB"/>
-    <rect x="158" y="60" width="12" height="6" fill="#2563EB"/>
-    <rect x="182" y="60" width="12" height="6" fill="#2563EB"/>
-    <rect x="208" y="24" width="24" height="6" fill="#2563EB"/>
-    <rect x="202" y="30" width="12" height="6" fill="#2563EB"/>
-    <rect x="226" y="30" width="12" height="6" fill="#2563EB"/>
-    <rect x="202" y="36" width="12" height="6" fill="#2563EB"/>
-    <rect x="226" y="36" width="12" height="6" fill="#2563EB"/>
-    <rect x="202" y="42" width="36" height="6" fill="#2563EB"/>
-    <rect x="202" y="48" width="12" height="6" fill="#2563EB"/>
-    <rect x="226" y="48" width="12" height="6" fill="#2563EB"/>
-    <rect x="202" y="54" width="12" height="6" fill="#2563EB"/>
-    <rect x="226" y="54" width="12" height="6" fill="#2563EB"/>
-    <rect x="202" y="60" width="12" height="6" fill="#2563EB"/>
-    <rect x="226" y="60" width="12" height="6" fill="#2563EB"/>
-    <rect x="246" y="24" width="30" height="6" fill="#2563EB"/>
-    <rect x="246" y="30" width="12" height="6" fill="#2563EB"/>
-    <rect x="270" y="30" width="12" height="6" fill="#2563EB"/>
-    <rect x="246" y="36" width="12" height="6" fill="#2563EB"/>
-    <rect x="270" y="36" width="12" height="6" fill="#2563EB"/>
-    <rect x="246" y="42" width="30" height="6" fill="#2563EB"/>
-    <rect x="246" y="48" width="12" height="6" fill="#2563EB"/>
-    <rect x="246" y="54" width="12" height="6" fill="#2563EB"/>
-    <rect x="246" y="60" width="12" height="6" fill="#2563EB"/>
-    <rect x="296" y="24" width="24" height="6" fill="#38BDF8"/>
-    <rect x="290" y="30" width="12" height="6" fill="#38BDF8"/>
-    <rect x="314" y="30" width="12" height="6" fill="#38BDF8"/>
-    <rect x="290" y="36" width="12" height="6" fill="#38BDF8"/>
-    <rect x="314" y="36" width="12" height="6" fill="#38BDF8"/>
-    <rect x="290" y="42" width="36" height="6" fill="#38BDF8"/>
-    <rect x="290" y="48" width="12" height="6" fill="#38BDF8"/>
-    <rect x="314" y="48" width="12" height="6" fill="#38BDF8"/>
-    <rect x="290" y="54" width="12" height="6" fill="#38BDF8"/>
-    <rect x="314" y="54" width="12" height="6" fill="#38BDF8"/>
-    <rect x="290" y="60" width="12" height="6" fill="#38BDF8"/>
-    <rect x="314" y="60" width="12" height="6" fill="#38BDF8"/>
-    <rect x="334" y="24" width="30" height="6" fill="#38BDF8"/>
-    <rect x="334" y="30" width="12" height="6" fill="#38BDF8"/>
-    <rect x="358" y="30" width="12" height="6" fill="#38BDF8"/>
-    <rect x="334" y="36" width="12" height="6" fill="#38BDF8"/>
-    <rect x="358" y="36" width="12" height="6" fill="#38BDF8"/>
-    <rect x="334" y="42" width="30" height="6" fill="#38BDF8"/>
-    <rect x="334" y="48" width="12" height="6" fill="#38BDF8"/>
-    <rect x="352" y="48" width="12" height="6" fill="#38BDF8"/>
-    <rect x="334" y="54" width="12" height="6" fill="#38BDF8"/>
-    <rect x="358" y="54" width="12" height="6" fill="#38BDF8"/>
-    <rect x="334" y="60" width="12" height="6" fill="#38BDF8"/>
-    <rect x="358" y="60" width="12" height="6" fill="#38BDF8"/>
-    <rect x="378" y="24" width="36" height="6" fill="#38BDF8"/>
-    <rect x="390" y="30" width="12" height="6" fill="#38BDF8"/>
-    <rect x="390" y="36" width="12" height="6" fill="#38BDF8"/>
-    <rect x="390" y="42" width="12" height="6" fill="#38BDF8"/>
-    <rect x="390" y="48" width="12" height="6" fill="#38BDF8"/>
-    <rect x="390" y="54" width="12" height="6" fill="#38BDF8"/>
-    <rect x="390" y="60" width="12" height="6" fill="#38BDF8"/>
+
+  <!-- Product icon: rounded square (sky pill) + single-stroke geometric archive/snapshot glyph -->
+  <rect x="24" y="22" width="64" height="66" rx="13" fill="#0a0b09"/>
+  <rect x="24" y="20" width="64" height="64" rx="13" fill="#8cc8ff"/>
+  <g fill="none" stroke="#0b1929" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+    <!-- Outer snapshot/archive container -->
+    <rect x="38" y="34" width="36" height="36" rx="3"/>
+    <!-- Top archive bar -->
+    <line x1="38" y1="44" x2="74" y2="44"/>
+    <!-- Viewfinder / capture reticle inside -->
+    <polyline points="46,54 46,50 50,50"/>
+    <polyline points="62,50 66,50 66,54"/>
+    <polyline points="46,60 46,64 50,64"/>
+    <polyline points="62,64 66,64 66,60"/>
+    <!-- Center lock dot -->
+    <rect x="54" y="55" width="4" height="4" fill="#0b1929" stroke="none"/>
   </g>
-  <rect x="114" y="76" width="168" height="5" fill="#2563EB"/>
-  <rect x="290" y="76" width="106" height="5" fill="#38BDF8"/>
-  <rect x="401" y="76" width="5" height="5" fill="#2563EB"/>
-  <rect x="409" y="76" width="5" height="5" fill="#38BDF8"/>
+
+  <!-- Pixel-geometric wordmark: snapart -->
+  <g id="wordmark" shape-rendering="crispEdges" fill="#e8e9e3">
+    <!-- S -->
+    <rect x="132" y="28" width="25" height="5"/>
+    <rect x="127" y="33" width="10" height="5"/>
+    <rect x="127" y="38" width="10" height="5"/>
+    <rect x="132" y="43" width="20" height="5"/>
+    <rect x="147" y="48" width="10" height="5"/>
+    <rect x="147" y="53" width="10" height="5"/>
+    <rect x="127" y="58" width="25" height="5"/>
+    <!-- N -->
+    <rect x="164" y="28" width="10" height="5"/>
+    <rect x="184" y="28" width="10" height="5"/>
+    <rect x="164" y="33" width="15" height="5"/>
+    <rect x="184" y="33" width="10" height="5"/>
+    <rect x="164" y="38" width="30" height="5"/>
+    <rect x="164" y="43" width="10" height="5"/>
+    <rect x="179" y="43" width="15" height="5"/>
+    <rect x="164" y="48" width="10" height="5"/>
+    <rect x="184" y="48" width="10" height="5"/>
+    <rect x="164" y="53" width="10" height="5"/>
+    <rect x="184" y="53" width="10" height="5"/>
+    <rect x="164" y="58" width="10" height="5"/>
+    <rect x="184" y="58" width="10" height="5"/>
+    <!-- A -->
+    <rect x="206" y="28" width="20" height="5"/>
+    <rect x="201" y="33" width="10" height="5"/>
+    <rect x="221" y="33" width="10" height="5"/>
+    <rect x="201" y="38" width="10" height="5"/>
+    <rect x="221" y="38" width="10" height="5"/>
+    <rect x="201" y="43" width="30" height="5"/>
+    <rect x="201" y="48" width="10" height="5"/>
+    <rect x="221" y="48" width="10" height="5"/>
+    <rect x="201" y="53" width="10" height="5"/>
+    <rect x="221" y="53" width="10" height="5"/>
+    <rect x="201" y="58" width="10" height="5"/>
+    <rect x="221" y="58" width="10" height="5"/>
+    <!-- P -->
+    <rect x="238" y="28" width="25" height="5"/>
+    <rect x="238" y="33" width="10" height="5"/>
+    <rect x="258" y="33" width="10" height="5"/>
+    <rect x="238" y="38" width="10" height="5"/>
+    <rect x="258" y="38" width="10" height="5"/>
+    <rect x="238" y="43" width="25" height="5"/>
+    <rect x="238" y="48" width="10" height="5"/>
+    <rect x="238" y="53" width="10" height="5"/>
+    <rect x="238" y="58" width="10" height="5"/>
+    <!-- A (accent sky) -->
+    <g fill="#8cc8ff">
+      <rect x="280" y="28" width="20" height="5"/>
+      <rect x="275" y="33" width="10" height="5"/>
+      <rect x="295" y="33" width="10" height="5"/>
+      <rect x="275" y="38" width="10" height="5"/>
+      <rect x="295" y="38" width="10" height="5"/>
+      <rect x="275" y="43" width="30" height="5"/>
+      <rect x="275" y="48" width="10" height="5"/>
+      <rect x="295" y="48" width="10" height="5"/>
+      <rect x="275" y="53" width="10" height="5"/>
+      <rect x="295" y="53" width="10" height="5"/>
+      <rect x="275" y="58" width="10" height="5"/>
+      <rect x="295" y="58" width="10" height="5"/>
+      <!-- R -->
+      <rect x="312" y="28" width="25" height="5"/>
+      <rect x="312" y="33" width="10" height="5"/>
+      <rect x="332" y="33" width="10" height="5"/>
+      <rect x="312" y="38" width="10" height="5"/>
+      <rect x="332" y="38" width="10" height="5"/>
+      <rect x="312" y="43" width="25" height="5"/>
+      <rect x="312" y="48" width="10" height="5"/>
+      <rect x="327" y="48" width="10" height="5"/>
+      <rect x="312" y="53" width="10" height="5"/>
+      <rect x="332" y="53" width="10" height="5"/>
+      <rect x="312" y="58" width="10" height="5"/>
+      <rect x="332" y="58" width="10" height="5"/>
+      <!-- T -->
+      <rect x="349" y="28" width="30" height="5"/>
+      <rect x="359" y="33" width="10" height="5"/>
+      <rect x="359" y="38" width="10" height="5"/>
+      <rect x="359" y="43" width="10" height="5"/>
+      <rect x="359" y="48" width="10" height="5"/>
+      <rect x="359" y="53" width="10" height="5"/>
+      <rect x="359" y="58" width="10" height="5"/>
+    </g>
+  </g>
+
+  <!-- Status strip: ARC pill + green LED + factual spec -->
+  <rect x="127" y="74" width="36" height="17" rx="4" fill="#8cc8ff"/>
+  <text x="145" y="86" text-anchor="middle" fill="#0b1929" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700" letter-spacing="0.8">ARC</text>
+
+  <circle cx="176" cy="82.5" r="3.5" fill="#49d18e"/>
+  <text x="187" y="86" fill="#82857c" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" letter-spacing="0.4">.snap · ZIP · SHA-256 · OFFLINE</text>
 </svg>
