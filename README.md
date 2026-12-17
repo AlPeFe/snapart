@@ -54,9 +54,10 @@ snapart selftest    # prueba completa sin red (8/8) en un store temporal
 Haz tus primeras capturas y ábrelas en el navegador:
 
 ```bash
-snapart create https://example.com --depth 1        # 1 página + recursos
-snapart create https://docs.example.com --depth 2   # página + menús principales (navegable offline)
-snapart catalog --open                              # abre el listado web de todos tus snaps
+snapart create https://example.com --depth 1             # 1 página + recursos (sin trackers)
+snapart create https://example.com --depth 1 --compact   # optimiza JPEG/PNG pesados (hasta ~40% menos)
+snapart create https://docs.example.com --depth 2        # página + menús principales (navegable offline)
+snapart catalog --open                                   # abre el listado web de todos tus snaps
 ```
 
 ---

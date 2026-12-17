@@ -669,6 +669,35 @@ class SnapartTestCase(unittest.TestCase):
         self.assertTrue(cfg_file.is_file())
         self.assertEqual(json.loads(cfg_file.read_text(encoding="utf-8"))["store"], str(custom_store.resolve()))
 
+    def test_smart_pack_compression_and_compact_flag(self):
+        src = self.tmp / "media_site"
+        src.mkdir()
+        (src / "index.html").write_text("<h1>Compact</h1>" + ("<p>hola mundo</p>" * 80), encoding="utf-8")
+        # Crear un JPEG pesado (si Pillow está disponible) para probar --compact y ZIP_STORED
+        try:
+            from PIL import Image
+            img = Image.new("RGB", (2000, 1400), (140, 200, 255))
+            img.save(src / "hero.jpg", format="JPEG", quality=98)
+            has_pil = True
+        except ImportError:
+            (src / "hero.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"x" * 1024)
+            has_pil = False
+
+        r_norm = run_cli(self.store, "create", "https://example.com/m", "--from-dir", str(src), "--kind", "site")
+        id_norm = r_norm.stdout.splitlines()[0].split()[1]
+        obj_norm = next((self.store / "objects").rglob(f"{id_norm}*.snap"))
+        with zipfile.ZipFile(obj_norm) as zf:
+            self.assertEqual(zf.getinfo("index.html").compress_type, zipfile.ZIP_DEFLATED)
+            self.assertEqual(zf.getinfo("hero.jpg").compress_type, zipfile.ZIP_STORED)
+
+        if has_pil:
+            r_cmp = run_cli(self.store, "create", "https://example.com/m", "--from-dir", str(src),
+                            "--kind", "site", "--compact")
+            id_cmp = r_cmp.stdout.splitlines()[0].split()[1]
+            obj_cmp = next((self.store / "objects").rglob(f"{id_cmp}*.snap"))
+            self.assertLess(obj_cmp.stat().st_size, obj_norm.stat().st_size)
+            self.assertEqual(run_cli(self.store, "verify", id_cmp).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

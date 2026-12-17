@@ -72,9 +72,9 @@ Always **probe first** before downloading a site blindly:
 scripts/snapprobe https://example.com/article --json
 
 # 2. Capture according to recommendation
-scripts/snapart create https://example.com/article --depth 1                    # auto: single-file -> chromium headless -> wget
+scripts/snapart create https://example.com/article --depth 1 [--compact]        # auto: single-file -> wget (+ auto Chromium JS on SPA); --compact optimizes heavy JPEG/PNG
 scripts/snapart create https://example.com/spa --engine chromium                # JS-rendered DOM via Chromium headless (no Node needed)
-scripts/snapart create https://example.com/docs --depth 2 [--max-pages 15]      # page + main menus (falls back to sitemap.xml)
+scripts/snapart create https://example.com/docs --depth 2 [--max-pages 15]      # page + main menus (falls back to sitemap.xml; blocks trackers by default)
 scripts/snapart create https://docs.example.com --depth 3 [--max-mb 150]        # recursive crawl with CDN subdomain assets + MB cap
 scripts/snapart create https://intranet.local/page --allow-private --cookies cookies.txt --header "Authorization: Bearer $TOKEN"
 scripts/snapart create https://example.com/local --from-dir ./out --kind site   # import folder (or DOM dumped by your browser tool)

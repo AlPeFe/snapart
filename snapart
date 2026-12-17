@@ -953,6 +953,27 @@ def probe_url(url: str, headers: list[tuple[str, str]] | None = None,
     }
 
 
+_TRACKER_DOMAINS = (
+    "googletagmanager.com,google-analytics.com,doubleclick.net,"
+    "googlesyndication.com,googleadservices.com,connect.facebook.net,"
+    "static.hotjar.com,clarity.ms,cdn.segment.com,api.mixpanel.com,"
+    "cdn.amplitude.com,mc.yandex.ru,bat.bing.com,snap.licdn.com"
+)
+_REJECT_BASE = r'(%5[Cc]%22|\\")'
+_REJECT_COMPACT = r'(%5[Cc]%22|\\"|/gtag/js|/gtm\.js|/analytics\.js|\.eot($|\?|@))'
+_INCOMPRESSIBLE_EXTS = frozenset({
+    ".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif",
+    ".woff", ".woff2", ".mp4", ".webm", ".mp3", ".ogg",
+    ".zip", ".gz", ".bz2", ".xz", ".7z", ".br", ".zst",
+})
+
+
+def _wget_filter_flags(with_trackers: bool = False) -> list[str]:
+    if with_trackers:
+        return ["--reject-regex", _REJECT_BASE]
+    return [f"--exclude-domains={_TRACKER_DOMAINS}", "--reject-regex", _REJECT_COMPACT]
+
+
 def _wget_auth_flags(headers: list[tuple[str, str]] | None = None,
                      cookies: Path | None = None, user_agent: str | None = None) -> list[str]:
     flags = [f"--user-agent={user_agent or DEFAULT_UA}"]
@@ -965,7 +986,8 @@ def _wget_auth_flags(headers: list[tuple[str, str]] | None = None,
 
 def capture_nav(url: str, workdir: Path, max_pages: int = 15, max_mb: int = 0,
                 headers: list[tuple[str, str]] | None = None, cookies: Path | None = None,
-                user_agent: str | None = None, allow_private: bool = False) -> dict:
+                user_agent: str | None = None, allow_private: bool = False,
+                with_trackers: bool = False) -> dict:
     """Nivel 2: página actual + navegación básica/menús internos, acotado por `max_pages`."""
     import subprocess
     import tempfile
@@ -998,7 +1020,7 @@ def capture_nav(url: str, workdir: Path, max_pages: int = 15, max_mb: int = 0,
             "--page-requisites", "--span-hosts", f"--domains={base_dom}",
             "--adjust-extension", "--convert-links",
             "--no-host-directories", "--restrict-file-names=windows",
-            "--reject-regex", r'(%5[Cc]%22|\\")',
+            *_wget_filter_flags(with_trackers=with_trackers),
             "--tries=2", "--timeout=20", "--wait=0.1",
             "-e", "robots=off",
             *_wget_auth_flags(headers=headers, cookies=cookies, user_agent=user_agent),
@@ -1025,13 +1047,13 @@ def capture_nav(url: str, workdir: Path, max_pages: int = 15, max_mb: int = 0,
 
 def capture_site(url: str, workdir: Path, level: int = 2, max_mb: int = 0,
                  headers: list[tuple[str, str]] | None = None, cookies: Path | None = None,
-                 user_agent: str | None = None) -> dict:
+                 user_agent: str | None = None, with_trackers: bool = False) -> dict:
     import subprocess
     u = urlparse(url)
     t0 = time.time()
     common = ["--page-requisites", "--adjust-extension", "--convert-links",
               "--no-host-directories", "--restrict-file-names=windows",
-              "--reject-regex", r'(%5[Cc]%22|\\")',
+              *_wget_filter_flags(with_trackers=with_trackers),
               "--tries=2", "--timeout=25", "-e", "robots=off",
               *_wget_auth_flags(headers=headers, cookies=cookies, user_agent=user_agent),
               f"--directory-prefix={workdir}"]
@@ -1053,12 +1075,84 @@ def capture_site(url: str, workdir: Path, level: int = 2, max_mb: int = 0,
                                              text=True).stdout.splitlines()[0]}
 
 
+def optimize_workdir_images(workdir: Path, max_width: int = 1280, quality: int = 75,
+                            min_bytes: int = 25 * 1024, quiet: bool = False) -> dict:
+    """Re-comprime JPEG/PNG pesados in-place (mismo nombre/extensión) si Pillow o ImageMagick están disponibles."""
+    import shutil
+    import subprocess
+
+    pil_image = None
+    try:
+        from PIL import Image as _PILImage
+        pil_image = _PILImage
+    except ImportError:
+        pass
+    magick = None if pil_image else shutil.which("magick")
+    if not pil_image and not magick:
+        if not quiet:
+            print("snapart: aviso: --compact requiere Pillow o ImageMagick para optimizar imágenes; continuando sin recomprimir",
+                  file=sys.stderr)
+        return {"optimized_files": 0, "saved_bytes": 0, "backend": "none"}
+
+    optimized = 0
+    saved = 0
+    for p in sorted(workdir.rglob("*")):
+        if not p.is_file() or p.is_symlink():
+            continue
+        ext = p.suffix.lower()
+        if ext not in (".jpg", ".jpeg", ".png"):
+            continue
+        orig_size = p.stat().st_size
+        if orig_size < min_bytes:
+            continue
+        tmp_out = p.with_name(p.name + ".opt.tmp")
+        try:
+            if pil_image is not None:
+                with pil_image.open(p) as im:
+                    if im.width > max_width:
+                        new_h = max(1, int(im.height * (max_width / im.width)))
+                        im = im.resize((max_width, new_h), pil_image.Resampling.LANCZOS)
+                    if ext in (".jpg", ".jpeg"):
+                        if im.mode not in ("RGB", "L"):
+                            im = im.convert("RGB")
+                        im.save(tmp_out, format="JPEG", quality=quality, optimize=True, progressive=True)
+                    else:
+                        im.save(tmp_out, format="PNG", optimize=True)
+            else:
+                cmd = [magick, str(p), "-strip", "-resize", f"{max_width}x>"]
+                if ext in (".jpg", ".jpeg"):
+                    cmd += ["-quality", str(quality), "-interlace", "Plane"]
+                cmd.append(str(tmp_out))
+                subprocess.run(cmd, capture_output=True, timeout=30, check=True)
+            if tmp_out.is_file():
+                new_size = tmp_out.stat().st_size
+                if 0 < new_size < orig_size:
+                    os.replace(tmp_out, p)
+                    optimized += 1
+                    saved += orig_size - new_size
+                else:
+                    tmp_out.unlink(missing_ok=True)
+        except Exception:
+            tmp_out.unlink(missing_ok=True)
+    return {
+        "optimized_files": optimized,
+        "saved_bytes": saved,
+        "backend": "pillow" if pil_image else "magick",
+    }
+
+
 # ------------------------------------------------------------------ empaquetado
 def pack(manifest: dict, workdir: Path, dest: Path) -> None:
-    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1),
+                    compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
         for f in manifest["files"]:
-            zf.write(workdir / f["path"], arcname=f["path"])
+            ext = os.path.splitext(f["path"])[1].lower()
+            if ext in _INCOMPRESSIBLE_EXTS:
+                zf.write(workdir / f["path"], arcname=f["path"], compress_type=zipfile.ZIP_STORED)
+            else:
+                zf.write(workdir / f["path"], arcname=f["path"],
+                         compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 
 
 def create(url: str | None, kind: str = "page", level: int | None = None, from_dir: str | None = None,
@@ -1066,7 +1160,7 @@ def create(url: str | None, kind: str = "page", level: int | None = None, from_d
            depth: int | None = None, max_pages: int = 15, max_mb: int | None = None,
            headers: list[str] | None = None, cookies: str | None = None,
            user_agent: str | None = None, allow_private: bool = False,
-           engine: str = "auto") -> dict:
+           engine: str = "auto", compact: bool = False, with_trackers: bool = False) -> dict:
     import platform
     import secrets
     import shutil
@@ -1115,16 +1209,19 @@ def create(url: str | None, kind: str = "page", level: int | None = None, from_d
                 if depth == 2:
                     info = capture_nav(url, workdir, max_pages=max_pages, max_mb=max_mb or 0,
                                        headers=parsed_headers, cookies=cookies_path,
-                                       user_agent=user_agent, allow_private=allow_private)
+                                       user_agent=user_agent, allow_private=allow_private,
+                                       with_trackers=with_trackers)
                 elif depth == 1:
                     info = capture_site(url, workdir, level=0, max_mb=max_mb or 0,
-                                        headers=parsed_headers, cookies=cookies_path, user_agent=user_agent)
+                                        headers=parsed_headers, cookies=cookies_path,
+                                        user_agent=user_agent, with_trackers=with_trackers)
                     info["depth"] = 1
                 else:
                     crawl_level = 3 if (depth == 3 and level is None) else (2 if level is None else level)
                     quota = (150 if depth == 3 else 0) if max_mb is None else max_mb
                     info = capture_site(url, workdir, level=crawl_level, max_mb=quota,
-                                        headers=parsed_headers, cookies=cookies_path, user_agent=user_agent)
+                                        headers=parsed_headers, cookies=cookies_path,
+                                        user_agent=user_agent, with_trackers=with_trackers)
                     if depth is not None:
                         info["depth"] = depth
             elif depth is not None:
@@ -1135,7 +1232,8 @@ def create(url: str | None, kind: str = "page", level: int | None = None, from_d
                     elif shutil.which("wget"):
                         kind = "site"
                         info = capture_site(url, workdir, level=0, max_mb=max_mb or 0,
-                                            headers=parsed_headers, cookies=cookies_path, user_agent=user_agent)
+                                            headers=parsed_headers, cookies=cookies_path,
+                                            user_agent=user_agent, with_trackers=with_trackers)
                         # Si wget obtuvo una SPA sin renderizar y hay Chromium, reintentar con Chromium headless
                         tmp_files = build_files(workdir, exclude={"manifest.json"})
                         tmp_entry = detect_entry(workdir, url, allowed={f["path"] for f in tmp_files})
@@ -1153,24 +1251,28 @@ def create(url: str | None, kind: str = "page", level: int | None = None, from_d
                     else:
                         kind = "site"
                         info = capture_site(url, workdir, level=0, max_mb=max_mb or 0,
-                                            headers=parsed_headers, cookies=cookies_path, user_agent=user_agent)
+                                            headers=parsed_headers, cookies=cookies_path,
+                                            user_agent=user_agent, with_trackers=with_trackers)
                     info["depth"] = 1
                 elif depth == 2:
                     kind = "site"
                     info = capture_nav(url, workdir, max_pages=max_pages, max_mb=max_mb or 0,
                                        headers=parsed_headers, cookies=cookies_path,
-                                       user_agent=user_agent, allow_private=allow_private)
+                                       user_agent=user_agent, allow_private=allow_private,
+                                       with_trackers=with_trackers)
                 else:
                     kind = "site"
                     crawl_level = 3 if level is None else level
                     quota = 150 if max_mb is None else max_mb
                     info = capture_site(url, workdir, level=crawl_level, max_mb=quota,
-                                        headers=parsed_headers, cookies=cookies_path, user_agent=user_agent)
+                                        headers=parsed_headers, cookies=cookies_path,
+                                        user_agent=user_agent, with_trackers=with_trackers)
                     info["depth"] = 3
             elif kind == "site":
                 info = capture_site(url, workdir, level=2 if level is None else level,
                                     max_mb=max_mb or 0, headers=parsed_headers,
-                                    cookies=cookies_path, user_agent=user_agent)
+                                    cookies=cookies_path, user_agent=user_agent,
+                                    with_trackers=with_trackers)
             else:
                 if find_single_file() and find_chrome():
                     info = capture_page(url, workdir, headers=parsed_headers,
@@ -1181,6 +1283,10 @@ def create(url: str | None, kind: str = "page", level: int | None = None, from_d
                     info = capture_page(url, workdir, headers=parsed_headers,
                                         cookies=cookies_path, user_agent=user_agent)
 
+        if compact:
+            opt = optimize_workdir_images(workdir, quiet=quiet)
+            if opt["optimized_files"]:
+                info["compact"] = opt
         files = build_files(workdir, exclude={"manifest.json"})
         if not files:
             die("el payload está vacío")
@@ -1931,7 +2037,8 @@ def cmd_create(args) -> None:
     create(args.url, args.kind, args.level, args.from_dir, args.tag, args.label,
            depth=args.depth, max_pages=args.max_pages, max_mb=args.max_mb,
            headers=args.header, cookies=args.cookies, user_agent=args.user_agent,
-           allow_private=args.allow_private, engine=args.engine)
+           allow_private=args.allow_private, engine=args.engine,
+           compact=args.compact, with_trackers=args.with_trackers)
 
 
 # ------------------------------------------------------------------ extracción y sondeo (agentes)
@@ -2776,6 +2883,10 @@ def main() -> None:
     c.add_argument("--user-agent", help="User-Agent personalizado")
     c.add_argument("--allow-private", action="store_true",
                    help="permitir IPs/hosts privados o locales (localhost, LAN)")
+    c.add_argument("--compact", action="store_true",
+                   help="optimizar imágenes JPEG/PNG pesadas (requiere Pillow o ImageMagick; mantiene rutas)")
+    c.add_argument("--with-trackers", action="store_true",
+                   help="no filtrar scripts de analítica/trackers ni fuentes .eot legadas")
     c.set_defaults(func=cmd_create)
 
     pr = sub.add_parser("probe", help="inspeccionar una URL antes de capturar (SSR/SPA, WAF, nav, sitemap)")
