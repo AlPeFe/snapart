@@ -428,7 +428,12 @@ class SnapartTestCase(unittest.TestCase):
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
             url = f"http://127.0.0.1:{port}/start"
-            res = run_cli(self.store, "create", url, "--depth", "2", "--max-pages", "3")
+            # Sin --allow-private debe bloquearse por protección SSRF
+            blocked = run_cli(self.store, "create", url, "--depth", "2", check=False)
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("bloqueada", blocked.stderr.lower())
+
+            res = run_cli(self.store, "create", url, "--depth", "2", "--max-pages", "3", "--allow-private")
             self.assertIn("✓", res.stdout)
             art_id = json.loads((self.store / "index.json").read_text(encoding="utf-8"))["artifacts"][0]["id"]
             self.assertEqual(run_cli(self.store, "verify", art_id).returncode, 0)
@@ -457,7 +462,12 @@ class SnapartTestCase(unittest.TestCase):
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{port}"
         try:
-            ui = urllib.request.urlopen(base + "/").read().decode("utf-8")
+            with urllib.request.urlopen(base + "/") as resp_ui:
+                self.assertEqual(resp_ui.headers.get("X-Content-Type-Options"), "nosniff")
+                self.assertEqual(resp_ui.headers.get("Referrer-Policy"), "no-referrer")
+                self.assertEqual(resp_ui.headers.get("X-Frame-Options"), "DENY")
+                self.assertIn("default-src 'self'", resp_ui.headers.get("Content-Security-Policy", ""))
+                ui = resp_ui.read().decode("utf-8")
             self.assertIn("snapart — catálogo", ui)
             self.assertIn("catalog-table", ui)
 
@@ -495,6 +505,138 @@ class SnapartTestCase(unittest.TestCase):
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+    def test_ssrf_and_header_validation(self):
+        for bad_url in (
+            "file:///etc/passwd",
+            "ftp://example.com/a",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://localhost:8080/admin",
+            "http://127.0.0.1:9000/",
+        ):
+            r = run_cli(self.store, "probe", bad_url, check=False)
+            self.assertNotEqual(r.returncode, 0, f"debió bloquear {bad_url}")
+
+        r_crlf = run_cli(self.store, "probe", "https://example.com",
+                         "--header", "X-Test: ok\r\nInjected: yes", check=False)
+        self.assertNotEqual(r_crlf.returncode, 0)
+        self.assertIn("inválida", r_crlf.stderr.lower())
+
+    def test_from_dir_blocks_symlink_escape(self):
+        secret = self.tmp / "secret.txt"
+        secret.write_text("TOP_SECRET_TOKEN", encoding="utf-8")
+        src = self.tmp / "import_dir"
+        src.mkdir()
+        (src / "index.html").write_text("<h1>Seguro</h1>", encoding="utf-8")
+        try:
+            (src / "leak.txt").symlink_to(secret)
+        except OSError:
+            self.skipTest("symlinks no permitidos en este entorno")
+
+        run_cli(self.store, "create", "https://example.com/safe", "--from-dir", str(src), "--kind", "site")
+        idx = json.loads((self.store / "index.json").read_text(encoding="utf-8"))["artifacts"]
+        obj = self.store / "objects" / idx[0]["id"][:2] / f"{idx[0]['id']}.snap"
+        with zipfile.ZipFile(obj) as zf:
+            self.assertNotIn("leak.txt", zf.namelist())
+            self.assertIn("index.html", zf.namelist())
+
+    def test_probe_ssr_and_spa_detection(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class ProbeSite(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                pages = {
+                    "/ssr": (200, "text/html; charset=utf-8",
+                             "<html><head><title>Docs</title></head><body>"
+                             "<nav><a href='/a'>A</a><a href='/b'>B</a><a href='/c'>C</a><a href='/d'>D</a></nav>"
+                             "<main><h1>Guía</h1><p>" + ("texto real " * 30) + "</p></main></body></html>"),
+                    "/spa": (200, "text/html; charset=utf-8",
+                             "<html><head><title>App</title></head><body>"
+                             "<div id='root'></div><script src='/1.js'></script><script src='/2.js'></script>"
+                             "<script src='/3.js'></script></body></html>"),
+                    "/sitemap.xml": (200, "application/xml",
+                                     "<urlset><url><loc>http://127.0.0.1/ssr</loc></url></urlset>"),
+                }
+                code, ct, body = pages.get(self.path, (404, "text/plain", "no"))
+                raw = body.encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), ProbeSite)
+        port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            r_ssr = run_cli(self.store, "probe", f"http://127.0.0.1:{port}/ssr", "--allow-private", "--json")
+            d_ssr = json.loads(r_ssr.stdout)
+            self.assertEqual(d_ssr["status"], 200)
+            self.assertFalse(d_ssr["spa_suspected"])
+            self.assertEqual(d_ssr["recommended_mode"], "wget-depth2")
+            self.assertGreaterEqual(d_ssr["nav_links_count"], 4)
+
+            r_spa = run_cli(self.store, "probe", f"http://127.0.0.1:{port}/spa", "--allow-private", "--json")
+            d_spa = json.loads(r_spa.stdout)
+            self.assertTrue(d_spa["spa_suspected"])
+            self.assertEqual(d_spa["recommended_mode"], "browser-page")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_offline_extraction_md_text_links_audit_diff(self):
+        v1 = self.tmp / "v1"
+        v2 = self.tmp / "v2"
+        v1.mkdir()
+        v2.mkdir()
+        (v1 / "index.html").write_text(
+            "<html><head><title>Artículo V1</title><style>body{color:red}</style></head>"
+            "<body><h1>Título</h1><p>Primer párrafo con contenido suficiente para pasar auditoría sin avisos de texto corto.</p>"
+            "<a href='/interno'>Interno</a> <a href='https://externo.example/x'>Externo</a>"
+            "<script>console.log('ignorar')</script></body></html>",
+            encoding="utf-8",
+        )
+        (v2 / "index.html").write_text(
+            "<html><head><title>Artículo V2</title></head>"
+            "<body><h1>Título</h1><p>Segundo párrafo actualizado con contenido suficiente para auditoría limpia.</p>"
+            "<a href='/interno'>Interno</a></body></html>",
+            encoding="utf-8",
+        )
+        (v2 / "extra.txt").write_text("nuevo", encoding="utf-8")
+
+        r1 = run_cli(self.store, "create", "https://example.com/art", "--from-dir", str(v1), "--kind", "site")
+        r2 = run_cli(self.store, "create", "https://example.com/art", "--from-dir", str(v2), "--kind", "site")
+        id1 = r1.stdout.splitlines()[0].split()[1]
+        id2 = r2.stdout.splitlines()[0].split()[1]
+
+        r_text = run_cli(self.store, "text", id1)
+        self.assertIn("Primer párrafo", r_text.stdout)
+        self.assertNotIn("console.log", r_text.stdout)
+        self.assertNotIn("color:red", r_text.stdout)
+
+        r_md = run_cli(self.store, "md", id1)
+        self.assertIn("# Título", r_md.stdout)
+        self.assertIn("[Interno](https://example.com/interno)", r_md.stdout)
+
+        r_links = run_cli(self.store, "links", id1, "--internal", "--json")
+        links = json.loads(r_links.stdout)
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0]["href"], "https://example.com/interno")
+
+        r_audit = run_cli(self.store, "audit", id1, "--json")
+        audit = json.loads(r_audit.stdout)
+        self.assertEqual(audit["title"], "Artículo V1")
+        self.assertFalse(audit["spa_suspected"])
+
+        r_diff = run_cli(self.store, "diff", id1, id2, "--text", "--json")
+        diff = json.loads(r_diff.stdout)
+        self.assertFalse(diff["identical"])
+        self.assertEqual(diff["added"], ["extra.txt"])
+        self.assertEqual(diff["modified"], ["index.html"])
+        self.assertTrue(any("Primer párrafo" in ln for ln in diff["text_diff"]))
 
 
 if __name__ == "__main__":

@@ -43,7 +43,11 @@ var catalogHTML []byte
 //go:embed fonts/*.woff2
 var fontsFS embed.FS
 
-const version = "1.0.0"
+const (
+	version          = "1.0.0"
+	maxManifestBytes = 32 << 20 // 32 MiB límite de seguridad contra ZIP bombs en manifest.json
+	catalogCSP       = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+)
 
 // ---------------------------------------------------------------- modelo
 
@@ -104,10 +108,14 @@ func openArtifact(p string) (*Artifact, error) {
 		return nil, err
 	}
 	defer rc.Close()
-	raw, err := io.ReadAll(rc)
+	raw, err := io.ReadAll(io.LimitReader(rc, maxManifestBytes+1))
 	if err != nil {
 		zr.Close()
 		return nil, err
+	}
+	if len(raw) > maxManifestBytes {
+		zr.Close()
+		return nil, errors.New("manifest.json excede el tamaño máximo permitido")
 	}
 	a.Raw = raw
 	if err := json.Unmarshal(raw, &a.Manifest); err != nil {
@@ -538,6 +546,8 @@ func serveArtifactPath(w http.ResponseWriter, r *http.Request, a *Artifact, rel 
 	}
 	rel = strings.Trim(rel, "/")
 	w.Header().Set("Server", "snapview/"+version)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 
 	if rel == "__snapart" || rel == "__snapart/manifest.json" || rel == "manifest.json" {
 		if a.Manifest.ID != "" {
@@ -880,11 +890,15 @@ func catalogHandler(pool *artifactPool, quiet bool) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		p := r.URL.Path
 		if p == "" || p == "/" || p == "/index.html" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Content-Length", fmt.Sprint(len(catalogHTML)))
 			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Content-Security-Policy", catalogCSP)
+			w.Header().Set("X-Frame-Options", "DENY")
 			if r.Method != http.MethodHead {
 				w.Write(catalogHTML)
 			}

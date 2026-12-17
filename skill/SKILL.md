@@ -14,7 +14,9 @@ One portable skill combining **web archival (`snapart`)** and **instant static H
 | path | what |
 |---|---|
 | `SKILL.md` | these instructions |
-| `scripts/snapart` | full CLI runner (capture, inspect, verify, serve, sync, gc). Uses the repo CLI or `snapart` on `PATH` and exposes `snapview` if present |
+| `scripts/snapart` | full CLI runner (probe, capture, inspect, extract, verify, serve, sync, gc) |
+| `scripts/snapprobe` | pre-capture reconnaissance (`status`, SSR vs SPA, WAF/login detection, `<nav>` & `sitemap.xml`, recommended mode) |
+| `scripts/snapextract` | offline extraction on existing `.snap` artifacts (`md`, `text`, `links`, `audit`, `diff`) without touching the network |
 | `scripts/snapserve` | fast-path HTTP server runner: execs the static Go `snapview --serve` directly (~5 ms, ~10 MB RSS, zero-decompression `gzip`, `ETag`/`304`), or falls back to `scripts/snapart serve` in Python |
 
 Run via `scripts/snapart <command>` / `scripts/snapserve <ref>` from inside the skill directory, or install once with `./install.sh` and call `snapart` / `snapview` directly.
@@ -61,22 +63,50 @@ scripts/snapart selftest    # 8/8 offline in an isolated temp store (never pollu
 - `modo site` (recursive crawl, static HTML/CSS/assets) needs `wget`.
 - `servidor (serve/view)` uses **Go (`snapview`)** automatically when found, else **Python (stdlib)**.
 
-## Workflow 1 — Capture & verify (snap)
+## Workflow 1 — Probe, capture & audit (recommended agent loop)
+
+Always **probe first** before downloading a site blindly:
 
 ```bash
-scripts/snapart create https://example.com/article --depth 1              # level 1: current page + assets (single-file if available, else wget)
-scripts/snapart create https://example.com/article --depth 2 [--max-pages 15]  # level 2: page + main menus/nav links (offline clickable)
-scripts/snapart create https://docs.example.com --depth 3 [--max-mb 150]  # level 3: full recursive crawl with MB quota cap
-scripts/snapart create https://example.com/local --from-dir ./out --kind site
-scripts/snapart ls                                                        # catalog
-scripts/snapart show <ref>                                                # full manifest.json
-scripts/snapart verify <ref>|all                                          # hashes, totals, paths, no extra ZIP files
+# 1. Pre-capture reconnaissance (SSR vs SPA, WAF/403, nav links, sitemap, recommendation)
+scripts/snapprobe https://example.com/article --json
+
+# 2. Capture according to recommendation
+scripts/snapart create https://example.com/article --depth 1                    # auto: single-file -> chromium headless -> wget
+scripts/snapart create https://example.com/spa --engine chromium                # JS-rendered DOM via Chromium headless (no Node needed)
+scripts/snapart create https://example.com/docs --depth 2 [--max-pages 15]      # page + main menus (falls back to sitemap.xml)
+scripts/snapart create https://docs.example.com --depth 3 [--max-mb 150]        # recursive crawl with CDN subdomain assets + MB cap
+scripts/snapart create https://intranet.local/page --allow-private --cookies cookies.txt --header "Authorization: Bearer $TOKEN"
+scripts/snapart create https://example.com/local --from-dir ./out --kind site   # import folder (or DOM dumped by your browser tool)
+
+# 3. Verify integrity & quality
+scripts/snapart verify <ref>
+scripts/snapextract audit <ref> --json
 ```
 
+### Offline extraction / scraping on `.snap` (zero extra network calls)
+
+Capture once into an immutable `.snap`, then extract as many times as needed locally:
+
+```bash
+scripts/snapextract md <ref> [--max-chars 12000]          # clean Markdown for LLM reading
+scripts/snapextract text <ref> [--file path/page.html]    # clean plain text
+scripts/snapextract links <ref> [--internal|--external] [--json]
+scripts/snapextract diff <ref1> <ref2> [--text] [--json]  # compare two snapshots of the same URL
+```
+
+### Hybrid browser pattern (authenticated / complex SPAs)
+If your agent harness already has a browser tool open with a user session, dump the rendered HTML/assets to a local directory and pack it with `scripts/snapart create <url> --from-dir ./dump --kind page`.
+
+### Security rules built in
+- **SSRF guard**: non-`http(s)` schemes and private/loopback/link-local/metadata IPs (`127.0.0.1`, `localhost`, `169.254.169.254`, RFC1918) are blocked by default on `probe` and `create` (including post-redirect targets). Pass `--allow-private` only for intentional local/LAN captures.
+- **No secret persistence**: `--header` values and `--cookies` files are never written into `manifest.json`.
+- **Symlink & Zip Slip protection**: `--from-dir` ignores symlinks escaping the source directory; `get`/`verify` block Zip Slip paths; `manifest.json` reads are capped at 32 MiB.
+
 Depth presets (`--depth`):
-- **`1`**: current page only + its CSS/JS/fonts/images (including CDNs). Fast (~2–5 s).
-- **`2`**: current page + up to `--max-pages` (default 15) internal pages, prioritizing `<nav>`/`<header>`/menu links and rewriting links for clean offline navigation.
-- **`3`**: full recursive site crawl (`wget -r --level=3`) bounded by `--max-mb` (default 150 MB; `0` = unlimited).
+- **`1`**: current page only + assets. Uses `single-file-cli` if available, else Chromium headless (`--engine chromium`), else `wget`.
+- **`2`**: current page + up to `--max-pages` (default 15) internal pages, prioritizing `<nav>`/`<header>` links (and `sitemap.xml` when nav links are scarce).
+- **`3`**: full recursive site crawl (`wget -r --level=3`) bounded by `--max-mb` (default 150 MB; `0` = unlimited), allowing same base-domain CDN assets.
 
 `<ref>` accepts a full ID, an ID prefix (`59bca868`), a `.snap` file path (works without a store), or the original URL (resolved via `refs/<url-slug>/latest.id`).
 

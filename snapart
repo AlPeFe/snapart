@@ -53,6 +53,17 @@ for _stream in (sys.stdout, sys.stderr):
 VERSION = "1.0.0"
 SCHEMA = "snapart/1"
 ID_ALGO = "content-v1"
+MAX_MANIFEST_BYTES = 32 << 20
+DEFAULT_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+CATALOG_CSP = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; font-src 'self'; "
+    "img-src 'self' data:; connect-src 'self'; "
+    "base-uri 'none'; frame-ancestors 'none'"
+)
 
 # ------------------------------------------------------------------ store + config
 def _xdg(sub: str, app: str) -> Path:
@@ -184,6 +195,84 @@ def write_index(items: list[dict]) -> None:
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, INDEX)
+
+
+def _is_private_ip(addr: str) -> bool:
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])
+    except ValueError:
+        return False
+    return (ip.is_private or ip.is_loopback or ip.is_link_local
+            or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+
+
+def _validate_remote_url(url: str, allow_private: bool = False) -> str:
+    """Valida esquema http(s) y bloquea destinos locales/privados/metadata salvo --allow-private."""
+    u = urlparse((url or "").strip())
+    if u.scheme not in ("http", "https"):
+        die(f"esquema URL no permitido ({u.scheme or 'vacío'}): solo se permite http:// o https://")
+    host = (u.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        die(f"URL sin host válido: {url!r}")
+    if not allow_private:
+        if host in ("localhost", "ip6-localhost", "ip6-loopback") or host.endswith((".localhost", ".local", ".internal")):
+            die(f"destino privado/local bloqueado ({host}); usa --allow-private si es intencionado")
+        if _is_private_ip(host):
+            die(f"IP privada/local bloqueada ({host}); usa --allow-private si es intencionado")
+        try:
+            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except OSError:
+            infos = []
+        for info in infos:
+            ip_str = info[4][0]
+            if _is_private_ip(ip_str):
+                die(f"el host {host} resuelve a IP privada/local ({ip_str}); usa --allow-private si es intencionado")
+    return url.strip()
+
+
+def _validate_headers(headers: list[str] | None) -> list[tuple[str, str]]:
+    """Valida cabeceras HTTP 'Nombre: Valor' bloqueando inyección CRLF."""
+    out: list[tuple[str, str]] = []
+    for raw in headers or []:
+        if "\r" in raw or "\n" in raw or "\x00" in raw:
+            die("cabecera HTTP inválida (contiene saltos de línea o bytes nulos)")
+        if ":" not in raw:
+            die(f"cabecera HTTP mal formada (esperado 'Nombre: Valor'): {raw!r}")
+        k, v = raw.split(":", 1)
+        k = k.strip()
+        v = v.strip()
+        if not k or not re.fullmatch(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+", k):
+            die(f"nombre de cabecera HTTP inválido: {k!r}")
+        out.append((k, v))
+    return out
+
+
+def _validate_cookies_file(path: str | None) -> Path | None:
+    if not path:
+        return None
+    p = Path(path).expanduser().resolve()
+    if not p.is_file():
+        die(f"fichero de cookies no encontrado: {p}")
+    return p
+
+
+def _chromium_sandbox_args() -> list[str]:
+    """Solo desactiva el sandbox de Chromium si se ejecuta como root (contenedores)."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        return ["--no-sandbox", "--disable-dev-shm-usage"]
+    return ["--disable-dev-shm-usage"]
+
+
+def _read_manifest_from_zip(zf: zipfile.ZipFile) -> dict:
+    info = zf.getinfo("manifest.json")
+    if info.file_size > MAX_MANIFEST_BYTES:
+        raise ValueError("manifest.json excede el tamaño máximo permitido")
+    with zf.open(info) as fh:
+        raw = fh.read(MAX_MANIFEST_BYTES + 1)
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise ValueError("manifest.json excede el tamaño máximo permitido")
+    return json.loads(raw)
 
 
 def _is_unsafe_zip_path(name: str) -> bool:
@@ -383,23 +472,30 @@ def find_single_file() -> list[str] | None:
     return None
 
 
-def capture_page(url: str, workdir: Path) -> dict:
+def capture_page(url: str, workdir: Path, headers: list[tuple[str, str]] | None = None,
+                 cookies: Path | None = None, user_agent: str | None = None) -> dict:
     import subprocess
-    import shutil
     sf = find_single_file()
     chrome = find_chrome()
     if not sf:
         die("no encuentro single-file-cli: instala con 'npm i -g single-file-cli' "
-            "o define SNAPART_SINGLE_FILE / config.json")
+            "o define SNAPART_SINGLE_FILE / config.json (o usa --engine chromium)")
     if not chrome:
         die("no encuentro un Chromium/Chrome: define SNAPART_CHROME o instala uno")
     cmd = [*sf, url,
            f"--browser-executable-path={chrome}",
-           "--browser-arg=--no-sandbox", "--browser-arg=--disable-dev-shm-usage",
+           *[f"--browser-arg={a}" for a in _chromium_sandbox_args()],
            "--browser-wait-until=networkIdle", "--browser-wait-until-delay=1200",
            f"--output-directory={workdir}",
            "--filename-template={page-title}__{datetime-iso}.html",
            "--manifest"]
+    if user_agent:
+        cmd.append(f"--user-agent={user_agent}")
+    if cookies:
+        cmd.append(f"--browser-cookies-file={cookies}")
+    if headers:
+        hdr_json = json.dumps({k: v for k, v in headers}, ensure_ascii=False)
+        cmd.append(f"--http-headers={hdr_json}")
     t0 = time.time()
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
     if proc.returncode != 0:
@@ -412,6 +508,134 @@ def capture_page(url: str, workdir: Path) -> dict:
     src.replace(final)
     return {"capture_seconds": round(time.time() - t0, 1), "engine": "single-file",
             "engine_version": proc.stdout.strip().splitlines()[0] if proc.stdout.strip() else ""}
+
+
+def capture_chromium(url: str, workdir: Path, user_agent: str | None = None,
+                     wait_ms: int = 6000) -> dict:
+    """Captura DOM renderizado con JS usando Chromium headless directo (sin Node/single-file)."""
+    import subprocess
+    chrome = find_chrome()
+    if not chrome:
+        die("no encuentro un Chromium/Chrome: define SNAPART_CHROME o instala uno")
+    ua = user_agent or DEFAULT_UA
+    cmd = [
+        str(chrome),
+        "--headless",
+        "--disable-gpu",
+        "--hide-scrollbars",
+        "--mute-audio",
+        *_chromium_sandbox_args(),
+        f"--user-agent={ua}",
+        f"--virtual-time-budget={max(1000, int(wait_ms))}",
+        "--dump-dom",
+        url,
+    ]
+    t0 = time.time()
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    dom = (proc.stdout or "").strip()
+    if proc.returncode != 0 or len(dom) < 20:
+        die(f"chromium headless falló (rc={proc.returncode}): {(proc.stderr or dom)[-400:]}")
+    if "<base " not in dom.lower() and "<head>" in dom.lower():
+        import html as _html
+        dom = re.sub(r"(<head[^>]*>)", rf'\1<base href="{_html.escape(url, quote=True)}">', dom, count=1, flags=re.IGNORECASE)
+    (workdir / "index.html").write_text(dom, encoding="utf-8")
+    ver = ""
+    try:
+        v = subprocess.run([str(chrome), "--version"], capture_output=True, text=True, timeout=10)
+        ver = (v.stdout or "").strip().splitlines()[0] if v.stdout else ""
+    except Exception:
+        pass
+    return {"capture_seconds": round(time.time() - t0, 1), "engine": "chromium-headless",
+            "engine_version": ver}
+
+
+_BLOCKED_TITLE_RE = re.compile(
+    r"\b(?:403|404|429|access denied|just a moment|attention required|"
+    r"verify you are human|enable javascript|captcha|"
+    r"forbidden|unauthorized|sign in|log in|page not found)\b",
+    re.IGNORECASE,
+)
+_CHALLENGE_HTML_RE = re.compile(
+    r"(?:__cf_chl_opt|cdn-cgi/challenge-platform|cf-browser-verification|"
+    r"challenges\.cloudflare\.com/turnstile|g-recaptcha|h-captcha|awswaf)",
+    re.IGNORECASE,
+)
+_SPA_ROOT_IDS = frozenset({"root", "app", "__next", "__nuxt", "svelte", "gatsby-focus-wrapper"})
+
+
+def _analyze_html_quality(html_text: str) -> dict:
+    """Heurística stdlib para detectar SPA vacía, bloqueo WAF/login o captura sin texto."""
+    from html.parser import HTMLParser
+
+    class _QualityParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.skip = 0
+            self.in_title = False
+            self.title_parts: list[str] = []
+            self.text_chars = 0
+            self.script_count = 0
+            self.spa_marker = False
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]):
+            t = tag.lower()
+            if t in ("script", "style", "noscript", "svg", "template"):
+                if t == "script":
+                    self.script_count += 1
+                self.skip += 1
+                return
+            if t == "title":
+                self.in_title = True
+            amap = {k.lower(): (v or "") for k, v in attrs}
+            if amap.get("id", "").lower() in _SPA_ROOT_IDS or "data-reactroot" in amap:
+                self.spa_marker = True
+
+        def handle_endtag(self, tag: str):
+            t = tag.lower()
+            if t in ("script", "style", "noscript", "svg", "template"):
+                self.skip = max(0, self.skip - 1)
+            elif t == "title":
+                self.in_title = False
+
+        def handle_data(self, data: str):
+            s = data.strip()
+            if not s:
+                return
+            if self.in_title:
+                self.title_parts.append(s)
+            elif self.skip == 0:
+                self.text_chars += len(s)
+
+    p = _QualityParser()
+    try:
+        p.feed(html_text)
+    except Exception:
+        pass
+    title = " ".join(p.title_parts).strip()
+    challenge_marker = bool(_CHALLENGE_HTML_RE.search(html_text[:200000]))
+    spa_suspected = (p.spa_marker and p.text_chars < 200) or (p.script_count >= 3 and p.text_chars < 120)
+    blocked_suspected = (
+        (challenge_marker and p.text_chars < 1500)
+        or (bool(_BLOCKED_TITLE_RE.search(title)) and p.text_chars < 2000)
+    )
+    warnings: list[str] = []
+    if challenge_marker and p.text_chars < 1500:
+        warnings.append("detectado reto anti-bot / WAF en el HTML")
+    if blocked_suspected and title:
+        warnings.append(f"posible bloqueo/login/error según título: {title!r}")
+    if spa_suspected and not blocked_suspected:
+        warnings.append(f"posible SPA sin renderizar ({p.text_chars} chars de texto, {p.script_count} scripts)")
+    elif p.text_chars < 80:
+        warnings.append(f"muy poco texto visible ({p.text_chars} chars)")
+    return {
+        "title": title,
+        "text_chars": p.text_chars,
+        "script_count": p.script_count,
+        "spa_suspected": spa_suspected,
+        "blocked_suspected": blocked_suspected,
+        "challenge_marker": challenge_marker,
+        "warnings": warnings,
+    }
 
 
 def _base_domain(hostname: str) -> str:
@@ -522,35 +746,222 @@ def extract_nav_links(html_text: str, base_url: str, max_pages: int = 15) -> lis
     return selected
 
 
-def _probe_html(url: str) -> tuple[str, str]:
+def _build_urllib_opener(cookies: Path | None = None):
+    import urllib.request
+    handlers = []
+    if cookies:
+        import http.cookiejar
+        jar = http.cookiejar.MozillaCookieJar()
+        try:
+            jar.load(str(cookies), ignore_discard=True, ignore_expires=True)
+            handlers.append(urllib.request.HTTPCookieProcessor(jar))
+        except Exception as exc:
+            die(f"no se pudo leer el fichero de cookies {cookies}: {exc}")
+    return urllib.request.build_opener(*handlers)
+
+
+def _probe_html(url: str, headers: list[tuple[str, str]] | None = None,
+                cookies: Path | None = None, user_agent: str | None = None,
+                allow_private: bool = False) -> tuple[str, str]:
     """Descarga HTML inicial y devuelve (html, url_final_tras_redirecciones)."""
     import urllib.request
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (snapart)"})
+    url = _validate_remote_url(url, allow_private=allow_private)
+    ua = user_agent or DEFAULT_UA
+    req_headers = {"User-Agent": ua}
+    for k, v in headers or []:
+        req_headers[k] = v
+    req = urllib.request.Request(url, headers=req_headers)
+    opener = _build_urllib_opener(cookies)
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with opener.open(req, timeout=20) as resp:
             final_url = resp.geturl() or url
+            _validate_remote_url(final_url, allow_private=allow_private)
             raw = resp.read(4 << 20)  # máx 4 MB para sondeo de enlaces
             return raw.decode("utf-8", errors="replace"), final_url
+    except SystemExit:
+        raise
     except Exception:
         import subprocess
-        probe = subprocess.run(
-            ["wget", "-qO-", "--tries=2", "--timeout=20",
-             "--user-agent=Mozilla/5.0 (snapart)", url],
-            capture_output=True, timeout=60,
-        )
+        wcmd = ["wget", "-qO-", "--tries=2", "--timeout=20", f"--user-agent={ua}"]
+        if cookies:
+            wcmd.append(f"--load-cookies={cookies}")
+        for k, v in headers or []:
+            wcmd.append(f"--header={k}: {v}")
+        wcmd.append(url)
+        probe = subprocess.run(wcmd, capture_output=True, timeout=60)
         html_text = probe.stdout.decode("utf-8", errors="replace") if probe.stdout else ""
         return html_text, url
 
 
-def capture_nav(url: str, workdir: Path, max_pages: int = 15, max_mb: int = 0) -> dict:
+def _fetch_sitemap_urls(base_url: str, max_urls: int = 30,
+                        user_agent: str | None = None, allow_private: bool = False) -> list[str]:
+    """Intenta leer /sitemap.xml del mismo host para descubrir páginas internas."""
+    import urllib.request
+    u = urlparse(base_url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return []
+    sm_url = f"{u.scheme}://{u.netloc}/sitemap.xml"
+    try:
+        _validate_remote_url(sm_url, allow_private=allow_private)
+        req = urllib.request.Request(sm_url, headers={"User-Agent": user_agent or DEFAULT_UA})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            raw = resp.read(1 << 20).decode("utf-8", errors="replace")
+    except Exception:
+        return []
+    host = u.hostname.lower()
+    out: list[str] = []
+    seen: set[str] = set()
+    for m in re.finditer(r"<loc>\s*([^<\s]+)\s*</loc>", raw, flags=re.IGNORECASE):
+        cand = m.group(1).strip()
+        cu = urlparse(cand)
+        if cu.scheme not in ("http", "https") or (cu.hostname or "").lower() != host:
+            continue
+        if any((cu.path or "").lower().endswith(ext) for ext in _SKIP_LINK_EXTS):
+            continue
+        if _SKIP_LINK_RE.search(cu.path or ""):
+            continue
+        norm = cand.rstrip("/")
+        if norm not in seen:
+            seen.add(norm)
+            out.append(cand)
+            if len(out) >= max_urls:
+                break
+    return out
+
+
+def probe_url(url: str, headers: list[tuple[str, str]] | None = None,
+              cookies: Path | None = None, user_agent: str | None = None,
+              allow_private: bool = False) -> dict:
+    """Reconocimiento rápido previo a la captura (status, SPA vs SSR, WAF, nav, sitemap)."""
+    import urllib.error
+    import urllib.request
+
+    url = _validate_remote_url(url, allow_private=allow_private)
+    ua = user_agent or DEFAULT_UA
+    req_headers = {"User-Agent": ua}
+    for k, v in headers or []:
+        req_headers[k] = v
+    req = urllib.request.Request(url, headers=req_headers)
+    opener = _build_urllib_opener(cookies)
+
+    status = 0
+    final_url = url
+    content_type = ""
+    resp_headers: dict[str, str] = {}
+    raw = b""
+    error_msg = ""
+    try:
+        with opener.open(req, timeout=20) as resp:
+            status = getattr(resp, "status", 200)
+            final_url = resp.geturl() or url
+            _validate_remote_url(final_url, allow_private=allow_private)
+            content_type = resp.headers.get("Content-Type", "")
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+            raw = resp.read(2 << 20)
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+        final_url = exc.geturl() or url
+        content_type = exc.headers.get("Content-Type", "") if exc.headers else ""
+        resp_headers = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
+        try:
+            raw = exc.read(512 << 10)
+        except Exception:
+            raw = b""
+        error_msg = f"HTTP {exc.code}"
+    except SystemExit:
+        raise
+    except Exception as exc:
+        error_msg = str(exc)
+
+    html_text = raw.decode("utf-8", errors="replace") if "html" in content_type.lower() or raw.lstrip().startswith(b"<") else ""
+    quality = _analyze_html_quality(html_text) if html_text else {
+        "title": "", "text_chars": 0, "script_count": 0,
+        "spa_suspected": False, "blocked_suspected": False, "challenge_marker": False, "warnings": [],
+    }
+    nav_links = extract_nav_links(html_text, final_url, max_pages=30) if html_text else []
+    sitemap_urls = _fetch_sitemap_urls(final_url, max_urls=10, user_agent=ua, allow_private=allow_private) if status and 200 <= status < 400 and len(raw) > 0 else []
+
+    protection = ""
+    if resp_headers.get("cf-mitigated", "").lower() == "challenge" or (
+        "cloudflare" in resp_headers.get("server", "").lower() and (status in (403, 503) or quality.get("challenge_marker"))
+    ):
+        protection = "cloudflare-challenge"
+    elif resp_headers.get("x-amzn-waf-action") or (status == 202 and len(raw) == 0):
+        protection = "aws-waf-challenge"
+    elif quality.get("challenge_marker"):
+        protection = "anti-bot-challenge"
+
+    blocked = status in (401, 403, 429) or bool(protection) or quality["blocked_suspected"]
+    warnings = list(quality["warnings"])
+    if status == 202 and len(raw) == 0:
+        warnings.append("respuesta HTTP 202 vacía (típico reto WAF/JS)")
+
+    if error_msg and status == 0:
+        rec = "unreachable"
+    elif blocked:
+        rec = "blocked-or-auth"
+    elif status >= 400:
+        rec = f"http-{status}"
+    elif quality["spa_suspected"]:
+        rec = "browser-page"
+    elif len(nav_links) >= 4 or len(sitemap_urls) >= 3:
+        rec = "wget-depth2"
+    else:
+        rec = "wget-depth1"
+
+    return {
+        "url": url,
+        "final_url": final_url,
+        "status": status,
+        "content_type": content_type,
+        "bytes_sampled": len(raw),
+        "title": quality["title"],
+        "text_chars": quality["text_chars"],
+        "script_count": quality["script_count"],
+        "spa_suspected": quality["spa_suspected"],
+        "blocked_suspected": blocked,
+        "protection": protection,
+        "nav_links_count": max(0, len(nav_links) - 1),
+        "has_sitemap": bool(sitemap_urls),
+        "sitemap_sample_count": len(sitemap_urls),
+        "warnings": warnings,
+        "error": error_msg,
+        "recommended_mode": rec,
+    }
+
+
+def _wget_auth_flags(headers: list[tuple[str, str]] | None = None,
+                     cookies: Path | None = None, user_agent: str | None = None) -> list[str]:
+    flags = [f"--user-agent={user_agent or DEFAULT_UA}"]
+    if cookies:
+        flags.append(f"--load-cookies={cookies}")
+    for k, v in headers or []:
+        flags.append(f"--header={k}: {v}")
+    return flags
+
+
+def capture_nav(url: str, workdir: Path, max_pages: int = 15, max_mb: int = 0,
+                headers: list[tuple[str, str]] | None = None, cookies: Path | None = None,
+                user_agent: str | None = None, allow_private: bool = False) -> dict:
     """Nivel 2: página actual + navegación básica/menús internos, acotado por `max_pages`."""
     import subprocess
     import tempfile
 
     t0 = time.time()
-    html_text, final_url = _probe_html(url)
+    html_text, final_url = _probe_html(url, headers=headers, cookies=cookies,
+                                       user_agent=user_agent, allow_private=allow_private)
     u = urlparse(final_url)
     urls = extract_nav_links(html_text, final_url, max_pages=max_pages)
+    if len(urls) < 3 and max_pages > len(urls):
+        sm = _fetch_sitemap_urls(final_url, max_urls=max_pages, user_agent=user_agent,
+                                 allow_private=allow_private)
+        seen = {x.rstrip("/") for x in urls}
+        for s_url in sm:
+            if s_url.rstrip("/") not in seen:
+                seen.add(s_url.rstrip("/"))
+                urls.append(s_url)
+                if len(urls) >= max_pages:
+                    break
 
     fd, list_path = tempfile.mkstemp(prefix="snapart-urls-", suffix=".txt")
     try:
@@ -566,7 +977,8 @@ def capture_nav(url: str, workdir: Path, max_pages: int = 15, max_mb: int = 0) -
             "--no-host-directories", "--restrict-file-names=windows",
             "--reject-regex", r'(%5[Cc]%22|\\")',
             "--tries=2", "--timeout=20", "--wait=0.1",
-            "-e", "robots=off", "--user-agent=Mozilla/5.0 (snapart)",
+            "-e", "robots=off",
+            *_wget_auth_flags(headers=headers, cookies=cookies, user_agent=user_agent),
             f"--directory-prefix={workdir}",
         ]
         if max_mb and max_mb > 0:
@@ -588,7 +1000,9 @@ def capture_nav(url: str, workdir: Path, max_pages: int = 15, max_mb: int = 0) -
     }
 
 
-def capture_site(url: str, workdir: Path, level: int = 2, max_mb: int = 0) -> dict:
+def capture_site(url: str, workdir: Path, level: int = 2, max_mb: int = 0,
+                 headers: list[tuple[str, str]] | None = None, cookies: Path | None = None,
+                 user_agent: str | None = None) -> dict:
     import subprocess
     u = urlparse(url)
     t0 = time.time()
@@ -596,7 +1010,7 @@ def capture_site(url: str, workdir: Path, level: int = 2, max_mb: int = 0) -> di
               "--no-host-directories", "--restrict-file-names=windows",
               "--reject-regex", r'(%5[Cc]%22|\\")',
               "--tries=2", "--timeout=25", "-e", "robots=off",
-              "--user-agent=Mozilla/5.0 (snapart)",
+              *_wget_auth_flags(headers=headers, cookies=cookies, user_agent=user_agent),
               f"--directory-prefix={workdir}"]
     if max_mb and max_mb > 0:
         common.append(f"--quota={max_mb}m")
@@ -604,8 +1018,9 @@ def capture_site(url: str, workdir: Path, level: int = 2, max_mb: int = 0) -> di
         # sólo esta página y sus recursos (CSS/JS/imágenes/fuentes, incluyendo CDNs), sin crawl recursivo
         cmd = ["wget", "--span-hosts", *common, url]
     else:
+        base_dom = _base_domain(u.hostname or "")
         cmd = ["wget", "-r", "-N", "--no-parent", f"--level={level}",
-               f"--domains={u.hostname}", "--wait=0.2", "--random-wait",
+               "--span-hosts", f"--domains={base_dom}", "--wait=0.2", "--random-wait",
                *common, url]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
     if not any(workdir.rglob("*.htm*")):
@@ -625,12 +1040,17 @@ def pack(manifest: dict, workdir: Path, dest: Path) -> None:
 
 def create(url: str | None, kind: str = "page", level: int | None = None, from_dir: str | None = None,
            tags: list[str] | None = None, label: str = "", quiet: bool = False,
-           depth: int | None = None, max_pages: int = 15, max_mb: int | None = None) -> dict:
+           depth: int | None = None, max_pages: int = 15, max_mb: int | None = None,
+           headers: list[str] | None = None, cookies: str | None = None,
+           user_agent: str | None = None, allow_private: bool = False,
+           engine: str = "auto") -> dict:
     import platform
     import secrets
     import shutil
     import tempfile
     ensure_store()
+    parsed_headers = _validate_headers(headers)
+    cookies_path = _validate_cookies_file(cookies)
     workdir = Path(tempfile.mkdtemp(prefix="snapart-"))
     try:
         info: dict = {}
@@ -639,46 +1059,117 @@ def create(url: str | None, kind: str = "page", level: int | None = None, from_d
             if not src.is_dir():
                 die(f"no es un directorio: {src}")
             for p in src.rglob("*"):
+                if p.is_symlink():
+                    continue
+                try:
+                    resolved = p.resolve()
+                    resolved.relative_to(src)
+                except (OSError, ValueError):
+                    continue
                 rel = p.relative_to(src)
                 if p.is_file() and not (workdir / rel).exists():
                     (workdir / rel).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(p, workdir / rel)
             info = {"capture_seconds": 0, "engine": "import"}
             url = url or f"file://{src}"
-        elif depth is not None:
-            if not url:
-                die("falta la URL")
-            if depth == 1:
-                if kind == "page" and find_single_file() and find_chrome():
-                    info = capture_page(url, workdir)
-                else:
-                    kind = "site"
-                    info = capture_site(url, workdir, level=0, max_mb=max_mb or 0)
-                info["depth"] = 1
-            elif depth == 2:
-                kind = "site"
-                info = capture_nav(url, workdir, max_pages=max_pages, max_mb=max_mb or 0)
-            else:
-                kind = "site"
-                crawl_level = 3 if level is None else level
-                quota = 150 if max_mb is None else max_mb
-                info = capture_site(url, workdir, level=crawl_level, max_mb=quota)
-                info["depth"] = 3
-        elif kind == "site":
-            if not url:
-                die("falta la URL")
-            info = capture_site(url, workdir, level=2 if level is None else level,
-                                max_mb=max_mb or 0)
         else:
             if not url:
                 die("falta la URL")
-            info = capture_page(url, workdir)
+            url = _validate_remote_url(url, allow_private=allow_private)
+            if engine == "chromium":
+                kind = "page"
+                info = capture_chromium(url, workdir, user_agent=user_agent)
+                if depth is not None:
+                    info["depth"] = depth
+            elif engine == "single-file":
+                kind = "page"
+                info = capture_page(url, workdir, headers=parsed_headers,
+                                    cookies=cookies_path, user_agent=user_agent)
+                if depth is not None:
+                    info["depth"] = depth
+            elif engine == "wget":
+                kind = "site"
+                if depth == 2:
+                    info = capture_nav(url, workdir, max_pages=max_pages, max_mb=max_mb or 0,
+                                       headers=parsed_headers, cookies=cookies_path,
+                                       user_agent=user_agent, allow_private=allow_private)
+                elif depth == 1:
+                    info = capture_site(url, workdir, level=0, max_mb=max_mb or 0,
+                                        headers=parsed_headers, cookies=cookies_path, user_agent=user_agent)
+                    info["depth"] = 1
+                else:
+                    crawl_level = 3 if (depth == 3 and level is None) else (2 if level is None else level)
+                    quota = (150 if depth == 3 else 0) if max_mb is None else max_mb
+                    info = capture_site(url, workdir, level=crawl_level, max_mb=quota,
+                                        headers=parsed_headers, cookies=cookies_path, user_agent=user_agent)
+                    if depth is not None:
+                        info["depth"] = depth
+            elif depth is not None:
+                if depth == 1:
+                    if kind == "page" and find_single_file() and find_chrome():
+                        info = capture_page(url, workdir, headers=parsed_headers,
+                                            cookies=cookies_path, user_agent=user_agent)
+                    elif shutil.which("wget"):
+                        kind = "site"
+                        info = capture_site(url, workdir, level=0, max_mb=max_mb or 0,
+                                            headers=parsed_headers, cookies=cookies_path, user_agent=user_agent)
+                        # Si wget obtuvo una SPA sin renderizar y hay Chromium, reintentar con Chromium headless
+                        tmp_files = build_files(workdir, exclude={"manifest.json"})
+                        tmp_entry = detect_entry(workdir, url, allowed={f["path"] for f in tmp_files})
+                        if (tmp_entry and tmp_entry.lower().endswith((".html", ".htm"))
+                                and find_chrome() and not parsed_headers and not cookies_path):
+                            q0 = _analyze_html_quality((workdir / tmp_entry).read_text(encoding="utf-8", errors="replace"))
+                            if q0["spa_suspected"] and not q0["blocked_suspected"]:
+                                shutil.rmtree(workdir, ignore_errors=True)
+                                workdir.mkdir(parents=True, exist_ok=True)
+                                kind = "page"
+                                info = capture_chromium(url, workdir, user_agent=user_agent)
+                    elif find_chrome() and not parsed_headers and not cookies_path:
+                        kind = "page"
+                        info = capture_chromium(url, workdir, user_agent=user_agent)
+                    else:
+                        kind = "site"
+                        info = capture_site(url, workdir, level=0, max_mb=max_mb or 0,
+                                            headers=parsed_headers, cookies=cookies_path, user_agent=user_agent)
+                    info["depth"] = 1
+                elif depth == 2:
+                    kind = "site"
+                    info = capture_nav(url, workdir, max_pages=max_pages, max_mb=max_mb or 0,
+                                       headers=parsed_headers, cookies=cookies_path,
+                                       user_agent=user_agent, allow_private=allow_private)
+                else:
+                    kind = "site"
+                    crawl_level = 3 if level is None else level
+                    quota = 150 if max_mb is None else max_mb
+                    info = capture_site(url, workdir, level=crawl_level, max_mb=quota,
+                                        headers=parsed_headers, cookies=cookies_path, user_agent=user_agent)
+                    info["depth"] = 3
+            elif kind == "site":
+                info = capture_site(url, workdir, level=2 if level is None else level,
+                                    max_mb=max_mb or 0, headers=parsed_headers,
+                                    cookies=cookies_path, user_agent=user_agent)
+            else:
+                if find_single_file() and find_chrome():
+                    info = capture_page(url, workdir, headers=parsed_headers,
+                                        cookies=cookies_path, user_agent=user_agent)
+                elif find_chrome():
+                    info = capture_chromium(url, workdir, user_agent=user_agent)
+                else:
+                    info = capture_page(url, workdir, headers=parsed_headers,
+                                        cookies=cookies_path, user_agent=user_agent)
 
         files = build_files(workdir, exclude={"manifest.json"})
         if not files:
             die("el payload está vacío")
         entry_url = info.get("final_url") or url
         entry = detect_entry(workdir, entry_url, allowed={f["path"] for f in files})
+        if not quiet and not from_dir and entry and entry.lower().endswith((".html", ".htm")):
+            try:
+                q = _analyze_html_quality((workdir / entry).read_text(encoding="utf-8", errors="replace"))
+                for w in q["warnings"]:
+                    print(f"snapart: aviso: {w}", file=sys.stderr)
+            except OSError:
+                pass
         total = sum(f["bytes"] for f in files)
         manifest = {
             "schema": SCHEMA,
@@ -770,7 +1261,7 @@ def resolve(ref: str) -> tuple[Path, dict]:
 def read_manifest(path: Path) -> dict:
     try:
         with zipfile.ZipFile(path) as zf:
-            return json.loads(zf.read("manifest.json"))
+            return _read_manifest_from_zip(zf)
     except (OSError, KeyError, ValueError) as e:
         die(f"artefacto corrupto {path.name}: {e}")
 
@@ -797,7 +1288,7 @@ class ZipCache:
             mt = path.stat().st_mtime
             if self.path != path or self.mtime != mt or self.snap is None:
                 zf = zipfile.ZipFile(path)
-                manifest = json.loads(zf.read("manifest.json"))
+                manifest = _read_manifest_from_zip(zf)
                 names = {i.filename: i for i in zf.infolist()}
                 self.snap = ZipSnapshot(zf, manifest, names)
                 self.path, self.mtime = path, mt
@@ -851,9 +1342,14 @@ def make_handler(artifact: Path, base_path: str, quiet: bool = False):
                 ctype += "; charset=utf-8"
             return ctype
 
+        def _sec_headers(self):
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+
         def send_meta(self, c, code: int = 200, head_only: bool = False):
             body = json.dumps(c.manifest, ensure_ascii=False, indent=1).encode()
             self.send_response(code)
+            self._sec_headers()
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -874,6 +1370,7 @@ def make_handler(artifact: Path, base_path: str, quiet: bool = False):
                 return self.send_error(404, "no está en el artefacto")
             ctype = self.guess_type(rel)
             self.send_response(200)
+            self._sec_headers()
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "public, max-age=3600")
@@ -890,6 +1387,7 @@ def make_handler(artifact: Path, base_path: str, quiet: bool = False):
             if not info:
                 return self.send_error(404)
             self.send_response(200)
+            self._sec_headers()
             self.send_header("Content-Type", self.guess_type(rel))
             self.send_header("Content-Length", str(info.file_size))
             self.send_header("Cache-Control", "public, max-age=3600")
@@ -1056,7 +1554,7 @@ def _peek_manifest(path: Path) -> dict:
         if entry and entry[0] == mt:
             return entry[1].manifest
     with zipfile.ZipFile(path) as zf:
-        return json.loads(zf.read("manifest.json"))
+        return _read_manifest_from_zip(zf)
 
 
 def build_catalog_payload(engine: str = "python") -> dict:
@@ -1154,6 +1652,8 @@ def make_catalog_handler(quiet: bool = False):
                 except KeyError:
                     return self.send_error(404, "no está en el artefacto")
             self.send_response(200)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Type", self._guess_type(member))
             self.send_header("Content-Length", str(info.file_size if head_only else len(data)))
             self.send_header("Cache-Control", "public, max-age=3600")
@@ -1168,6 +1668,10 @@ def make_catalog_handler(quiet: bool = False):
             if raw_path in ("", "/", "/index.html"):
                 body = _load_catalog_html()
                 self.send_response(200)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Security-Policy", CATALOG_CSP)
+                self.send_header("X-Frame-Options", "DENY")
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-cache")
@@ -1178,6 +1682,8 @@ def make_catalog_handler(quiet: bool = False):
             if raw_path in ("/__snapart/catalog.json", "/__snapart"):
                 body = json.dumps(build_catalog_payload("python"), ensure_ascii=False, indent=1).encode()
                 self.send_response(200)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
@@ -1191,6 +1697,8 @@ def make_catalog_handler(quiet: bool = False):
                 if data is None:
                     return self.send_error(404, "fuente no encontrada")
                 self.send_response(200)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("Content-Type", "font/woff2")
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "public, max-age=31536000, immutable")
@@ -1397,7 +1905,382 @@ def cmd_serve(args) -> None:
 # ------------------------------------------------------------------ comandos
 def cmd_create(args) -> None:
     create(args.url, args.kind, args.level, args.from_dir, args.tag, args.label,
-           depth=args.depth, max_pages=args.max_pages, max_mb=args.max_mb)
+           depth=args.depth, max_pages=args.max_pages, max_mb=args.max_mb,
+           headers=args.header, cookies=args.cookies, user_agent=args.user_agent,
+           allow_private=args.allow_private, engine=args.engine)
+
+
+# ------------------------------------------------------------------ extracción y sondeo (agentes)
+def _read_artifact_html(path: Path, m: dict, member: str | None = None) -> tuple[str, str]:
+    target = (member or "").lstrip("/") or m.get("entry") or ""
+    with zipfile.ZipFile(path) as zf:
+        names = set(zf.namelist())
+        if not target or target not in names:
+            htmls = sorted(n for n in names if n != "manifest.json" and n.lower().endswith((".html", ".htm")))
+            if not htmls:
+                die(f"el artefacto no contiene HTML (pedido: {target or 'entry'})")
+            target = htmls[0]
+        raw = zf.read(target)
+    return target, raw.decode("utf-8", errors="replace")
+
+
+def html_to_text(html_text: str) -> str:
+    """Extrae texto limpio de un HTML (sin scripts, estilos ni SVGs)."""
+    from html.parser import HTMLParser
+    _BLOCKS = frozenset({"p", "div", "section", "article", "main", "header", "footer",
+                         "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "br", "hr",
+                         "blockquote", "pre", "dd", "dt"})
+
+    class _TextParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.skip = 0
+            self.parts: list[str] = []
+
+        def handle_starttag(self, tag: str, attrs):
+            t = tag.lower()
+            if t in ("script", "style", "noscript", "svg", "template"):
+                self.skip += 1
+            elif self.skip == 0 and t in _BLOCKS:
+                self.parts.append("\n")
+
+        def handle_endtag(self, tag: str):
+            t = tag.lower()
+            if t in ("script", "style", "noscript", "svg", "template"):
+                self.skip = max(0, self.skip - 1)
+            elif self.skip == 0 and t in _BLOCKS:
+                self.parts.append("\n")
+
+        def handle_data(self, data: str):
+            if self.skip == 0:
+                self.parts.append(data)
+
+    p = _TextParser()
+    try:
+        p.feed(html_text)
+    except Exception:
+        pass
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in "".join(p.parts).splitlines()]
+    out = re.sub(r"\n{3,}", "\n\n", "\n".join(ln for ln in lines if ln))
+    return out.strip()
+
+
+def html_to_markdown(html_text: str, base_url: str = "") -> str:
+    """Convierte HTML a Markdown ligero (stdlib) para lectura eficiente por agentes."""
+    from html.parser import HTMLParser
+    from urllib.parse import urljoin
+
+    class _MdParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.skip = 0
+            self.in_pre = False
+            self.in_code = False
+            self.link_href: str | None = None
+            self.link_buf: list[str] = []
+            self.parts: list[str] = []
+
+        def _emit(self, s: str):
+            if self.link_href is not None:
+                self.link_buf.append(s)
+            else:
+                self.parts.append(s)
+
+        def handle_starttag(self, tag: str, attrs):
+            t = tag.lower()
+            amap = {k.lower(): (v or "") for k, v in attrs}
+            if t in ("script", "style", "noscript", "svg", "template"):
+                self.skip += 1
+                return
+            if self.skip:
+                return
+            if t in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                self._emit(f"\n\n{'#' * int(t[1])} ")
+            elif t in ("p", "div", "section", "article", "blockquote"):
+                self._emit("\n\n> " if t == "blockquote" else "\n\n")
+            elif t == "br":
+                self._emit("\n")
+            elif t == "hr":
+                self._emit("\n\n---\n\n")
+            elif t == "li":
+                self._emit("\n- ")
+            elif t == "pre":
+                self.in_pre = True
+                self._emit("\n\n```\n")
+            elif t == "code" and not self.in_pre:
+                self.in_code = True
+                self._emit("`")
+            elif t == "tr":
+                self._emit("\n| ")
+            elif t in ("td", "th"):
+                self._emit("")
+            elif t == "a":
+                href = amap.get("href", "").strip()
+                if href and not href.startswith(("javascript:", "data:")):
+                    self.link_href = urljoin(base_url, href) if base_url else href
+                    self.link_buf = []
+
+        def handle_endtag(self, tag: str):
+            t = tag.lower()
+            if t in ("script", "style", "noscript", "svg", "template"):
+                self.skip = max(0, self.skip - 1)
+                return
+            if self.skip:
+                return
+            if t in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote"):
+                self._emit("\n\n")
+            elif t == "pre":
+                self.in_pre = False
+                self._emit("\n```\n\n")
+            elif t == "code" and self.in_code:
+                self.in_code = False
+                self._emit("`")
+            elif t in ("td", "th"):
+                self._emit(" | ")
+            elif t == "a" and self.link_href is not None:
+                label = re.sub(r"\s+", " ", "".join(self.link_buf)).strip()
+                href = self.link_href
+                self.link_href = None
+                self.link_buf = []
+                if label and label != href:
+                    self.parts.append(f"[{label}]({href})")
+                elif href:
+                    self.parts.append(href)
+
+        def handle_data(self, data: str):
+            if self.skip:
+                return
+            if self.in_pre:
+                self._emit(data)
+            else:
+                self._emit(re.sub(r"[ \t\r\n]+", " ", data))
+
+    p = _MdParser()
+    try:
+        p.feed(html_text)
+    except Exception:
+        pass
+    raw = "".join(p.parts)
+    lines = [ln.rstrip() for ln in raw.splitlines()]
+    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
+    return cleaned.strip()
+
+
+def extract_all_links(html_text: str, base_url: str = "") -> list[dict]:
+    """Extrae enlaces deduplicados {href, text, internal} de un HTML."""
+    from html.parser import HTMLParser
+    from urllib.parse import urljoin
+
+    base_host = (urlparse(base_url).hostname or "").lower() if base_url else ""
+    links: list[dict] = []
+    seen: set[str] = set()
+
+    class _LinkParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.cur_href: str | None = None
+            self.buf: list[str] = []
+
+        def handle_starttag(self, tag: str, attrs):
+            if tag.lower() != "a":
+                return
+            amap = {k.lower(): (v or "") for k, v in attrs}
+            href = amap.get("href", "").strip()
+            if not href or href.startswith(("#", "javascript:", "data:")):
+                return
+            self.cur_href = urljoin(base_url, href) if base_url else href
+            self.buf = []
+
+        def handle_data(self, data: str):
+            if self.cur_href is not None:
+                self.buf.append(data)
+
+        def handle_endtag(self, tag: str):
+            if tag.lower() == "a" and self.cur_href is not None:
+                href = self.cur_href
+                text = re.sub(r"\s+", " ", "".join(self.buf)).strip()
+                self.cur_href = None
+                self.buf = []
+                if href in seen:
+                    return
+                seen.add(href)
+                u = urlparse(href)
+                internal = (not u.hostname) or (base_host != "" and (u.hostname or "").lower() == base_host)
+                links.append({"href": href, "text": text, "internal": internal})
+
+    p = _LinkParser()
+    try:
+        p.feed(html_text)
+    except Exception:
+        pass
+    return links
+
+
+def audit_artifact(path: Path, m: dict) -> dict:
+    """Inspecciona calidad de un .snap (texto vacío, SPA sin renderizar, bloqueo, assets rotos)."""
+    from html.parser import HTMLParser
+    member, html_text = _read_artifact_html(path, m)
+    q = _analyze_html_quality(html_text)
+    with zipfile.ZipFile(path) as zf:
+        names = set(zf.namelist())
+    has_external_base = bool(re.search(r'<base\s+[^>]*href\s*=\s*["\']https?://', html_text[:20000], flags=re.IGNORECASE))
+    broken_local: list[str] = []
+
+    if not has_external_base:
+        class _AssetParser(HTMLParser):
+            def handle_starttag(self, tag: str, attrs):
+                t = tag.lower()
+                amap = {k.lower(): (v or "") for k, v in attrs}
+                ref = ""
+                if t in ("img", "script"):
+                    ref = amap.get("src", "").strip()
+                elif t == "link" and "stylesheet" in amap.get("rel", "").lower():
+                    ref = amap.get("href", "").strip()
+                if not ref or ref.startswith(("http://", "https://", "//", "#", "data:", "javascript:")):
+                    return
+                clean = ref.split("#", 1)[0].split("?", 1)[0].lstrip("/")
+                if clean and clean not in names and clean not in broken_local and len(broken_local) < 20:
+                    broken_local.append(clean)
+
+        ap = _AssetParser()
+        try:
+            ap.feed(html_text)
+        except Exception:
+            pass
+
+    warnings = list(q["warnings"])
+    if broken_local:
+        warnings.append(f"{len(broken_local)} assets locales ausentes en el .snap (ej: {broken_local[0]})")
+    return {
+        "id": m.get("id", ""),
+        "url": m.get("url", ""),
+        "entry": member,
+        "files_count": m.get("files_count", 0),
+        "title": q["title"],
+        "text_chars": q["text_chars"],
+        "script_count": q["script_count"],
+        "spa_suspected": q["spa_suspected"],
+        "blocked_suspected": q["blocked_suspected"],
+        "external_base": has_external_base,
+        "broken_local_refs": broken_local,
+        "warnings": warnings,
+        "ok": len(warnings) == 0,
+    }
+
+
+def cmd_probe(args) -> None:
+    headers = _validate_headers(args.header)
+    cookies = _validate_cookies_file(args.cookies)
+    res = probe_url(args.url, headers=headers, cookies=cookies,
+                    user_agent=args.user_agent, allow_private=args.allow_private)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return
+    print(f"url:              {res['final_url']}")
+    print(f"status:           {res['status'] or 'error'} ({res['content_type'] or '-'})")
+    if res["title"]:
+        print(f"title:            {res['title']}")
+    print(f"texto visible:    {res['text_chars']} chars  ({res['script_count']} scripts)")
+    print(f"navegación:       {res['nav_links_count']} enlaces internos  |  sitemap.xml: {'sí' if res['has_sitemap'] else 'no'}")
+    print(f"recomendación:    {res['recommended_mode']}")
+    for w in res["warnings"]:
+        print(f"⚠ {w}")
+    if res["error"]:
+        print(f"✗ {res['error']}")
+
+
+def cmd_text(args) -> None:
+    path, m = resolve(args.ref)
+    _, html_text = _read_artifact_html(path, m, args.file)
+    out = html_to_text(html_text)
+    if args.max_chars and args.max_chars > 0:
+        out = out[:args.max_chars]
+    print(out)
+
+
+def cmd_md(args) -> None:
+    path, m = resolve(args.ref)
+    _, html_text = _read_artifact_html(path, m, args.file)
+    out = html_to_markdown(html_text, base_url=m.get("url") or "")
+    if args.max_chars and args.max_chars > 0:
+        out = out[:args.max_chars]
+    print(out)
+
+
+def cmd_links(args) -> None:
+    path, m = resolve(args.ref)
+    _, html_text = _read_artifact_html(path, m, args.file)
+    links = extract_all_links(html_text, base_url=m.get("url") or "")
+    if args.internal:
+        links = [x for x in links if x["internal"]]
+    elif args.external:
+        links = [x for x in links if not x["internal"]]
+    if args.json:
+        print(json.dumps(links, ensure_ascii=False, indent=2))
+        return
+    for item in links:
+        tag = "int" if item["internal"] else "ext"
+        lbl = f"  {item['text']}" if item["text"] else ""
+        print(f"[{tag}] {item['href']}{lbl}")
+
+
+def cmd_audit(args) -> None:
+    path, m = resolve(args.ref)
+    res = audit_artifact(path, m)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return
+    mark = "✓" if res["ok"] else "⚠"
+    print(f"{mark} {res['id'][:12]}  entry={res['entry']}  text={res['text_chars']} chars  scripts={res['script_count']}")
+    if res["title"]:
+        print(f"  title: {res['title']}")
+    for w in res["warnings"]:
+        print(f"  ⚠ {w}")
+
+
+def cmd_diff(args) -> None:
+    import difflib
+    p1, m1 = resolve(args.ref1)
+    p2, m2 = resolve(args.ref2)
+    f1 = {f["path"]: f["sha256"] for f in m1.get("files", [])}
+    f2 = {f["path"]: f["sha256"] for f in m2.get("files", [])}
+    added = sorted(k for k in f2 if k not in f1)
+    removed = sorted(k for k in f1 if k not in f2)
+    modified = sorted(k for k in f1 if k in f2 and f1[k] != f2[k])
+    text_diff: list[str] = []
+    if args.text:
+        _, h1 = _read_artifact_html(p1, m1)
+        _, h2 = _read_artifact_html(p2, m2)
+        t1 = html_to_text(h1).splitlines()
+        t2 = html_to_text(h2).splitlines()
+        text_diff = list(difflib.unified_diff(
+            t1, t2, fromfile=m1.get("id", "")[:12], tofile=m2.get("id", "")[:12], lineterm=""
+        ))
+    payload = {
+        "from": m1.get("id", ""),
+        "to": m2.get("id", ""),
+        "identical": m1.get("id") == m2.get("id"),
+        "added": added,
+        "removed": removed,
+        "modified": modified,
+        "text_diff": text_diff,
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    if payload["identical"]:
+        print(f"= idénticos ({m1['id'][:12]})")
+        return
+    print(f"{m1['id'][:12]} -> {m2['id'][:12]}  (+{len(added)} -{len(removed)} ~{len(modified)})")
+    for k in added[:50]:
+        print(f"  + {k}")
+    for k in removed[:50]:
+        print(f"  - {k}")
+    for k in modified[:50]:
+        print(f"  ~ {k}")
+    if text_diff:
+        print()
+        print("\n".join(text_diff[:200]))
 
 
 def cmd_ls(args) -> None:
@@ -1711,7 +2594,9 @@ def cmd_doctor(args) -> None:
     for name, value, ok in rows:
         print(f"  {('✓' if ok else '✗')} {name:12s} {value}")
     print()
-    print(f"  modo page (1 fichero):  {'disponible' if (chrome and sf) else 'NO disponible'}")
+    page_mode = ("disponible (single-file + chrome)" if (chrome and sf)
+                 else ("disponible (chromium headless, sin single-file)" if chrome else "NO disponible"))
+    print(f"  modo page (1 fichero):  {page_mode}")
     print(f"  modo site (crawl):      {'disponible' if wget else 'NO disponible'}")
     print(f"  servidor (serve/view):  {'Go (snapview)' if snapview else 'Python (stdlib)'}")
     print(f"  config:                 {CONFIG_PATH}{'' if CONFIG_PATH.exists() else ' (no existe)'}")
@@ -1820,7 +2705,57 @@ def main() -> None:
     c.add_argument("--from-dir", help="empaquetar un directorio ya existente")
     c.add_argument("--tag", action="append", default=[])
     c.add_argument("--label", default="")
+    c.add_argument("--engine", choices=("auto", "single-file", "chromium", "wget"), default="auto",
+                   help="motor de captura (auto, single-file, chromium, wget)")
+    c.add_argument("--header", action="append", default=[],
+                   help="cabecera HTTP extra 'Nombre: Valor' (repetible, nunca se guarda en manifest)")
+    c.add_argument("--cookies", help="fichero Netscape cookies.txt (nunca se guarda en manifest)")
+    c.add_argument("--user-agent", help="User-Agent personalizado")
+    c.add_argument("--allow-private", action="store_true",
+                   help="permitir IPs/hosts privados o locales (localhost, LAN)")
     c.set_defaults(func=cmd_create)
+
+    pr = sub.add_parser("probe", help="inspeccionar una URL antes de capturar (SSR/SPA, WAF, nav, sitemap)")
+    pr.add_argument("url")
+    pr.add_argument("--json", action="store_true")
+    pr.add_argument("--header", action="append", default=[])
+    pr.add_argument("--cookies")
+    pr.add_argument("--user-agent")
+    pr.add_argument("--allow-private", action="store_true")
+    pr.set_defaults(func=cmd_probe)
+
+    tx = sub.add_parser("text", help="extraer texto limpio del HTML de un .snap (sin red)")
+    tx.add_argument("ref")
+    tx.add_argument("--file", help="miembro HTML concreto dentro del .snap")
+    tx.add_argument("--max-chars", type=int, default=0)
+    tx.set_defaults(func=cmd_text)
+
+    md = sub.add_parser("md", help="extraer Markdown ligero del HTML de un .snap (ideal para agentes)")
+    md.add_argument("ref")
+    md.add_argument("--file", help="miembro HTML concreto dentro del .snap")
+    md.add_argument("--max-chars", type=int, default=0)
+    md.set_defaults(func=cmd_md)
+
+    lk = sub.add_parser("links", help="listar enlaces extraídos del HTML de un .snap")
+    lk.add_argument("ref")
+    lk.add_argument("--file", help="miembro HTML concreto dentro del .snap")
+    lk_grp = lk.add_mutually_exclusive_group()
+    lk_grp.add_argument("--internal", action="store_true")
+    lk_grp.add_argument("--external", action="store_true")
+    lk.add_argument("--json", action="store_true")
+    lk.set_defaults(func=cmd_links)
+
+    au = sub.add_parser("audit", help="auditar calidad de un .snap (SPA vacía, bloqueo, refs rotas)")
+    au.add_argument("ref")
+    au.add_argument("--json", action="store_true")
+    au.set_defaults(func=cmd_audit)
+
+    df = sub.add_parser("diff", help="comparar dos snapshots (ficheros y diff de texto opcional)")
+    df.add_argument("ref1")
+    df.add_argument("ref2")
+    df.add_argument("--text", action="store_true", help="incluir diff unificado del texto visible")
+    df.add_argument("--json", action="store_true")
+    df.set_defaults(func=cmd_diff)
 
     l = sub.add_parser("ls", help="lista artefactos")
     l.add_argument("--url", help="filtrar por URL")

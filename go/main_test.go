@@ -284,11 +284,14 @@ func TestCatalogHandler(t *testing.T) {
 	defer pool.closeAll()
 	h := catalogHandler(pool, true)
 
-	// 1) UI HTML embebida
+	// 1) UI HTML embebida + cabeceras de seguridad
 	recUI := httptest.NewRecorder()
 	h.ServeHTTP(recUI, httptest.NewRequest(http.MethodGet, "/", nil))
 	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), "catalog-table") {
 		t.Fatalf("catalog UI failed: code=%d", recUI.Code)
+	}
+	if recUI.Header().Get("X-Content-Type-Options") != "nosniff" || recUI.Header().Get("Referrer-Policy") != "no-referrer" || recUI.Header().Get("X-Frame-Options") != "DENY" || !strings.Contains(recUI.Header().Get("Content-Security-Policy"), "default-src 'self'") {
+		t.Fatalf("catalog UI missing security headers: %+v", recUI.Header())
 	}
 
 	// 2) JSON catálogo

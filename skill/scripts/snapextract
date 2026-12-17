@@ -1,0 +1,27 @@
+#!/bin/sh
+# snapextract — extracción offline sobre un .snap existente (md, text, links, audit, diff).
+#
+#   snapextract md <ref> [--max-chars 12000]
+#   snapextract text <ref> [--max-chars 12000]
+#   snapextract links <ref> [--internal|--external] [--json]
+#   snapextract audit <ref> [--json]
+#   snapextract diff <ref1> <ref2> [--text] [--json]
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+if [ $# -lt 1 ]; then
+    echo "uso: snapextract <md|text|links|audit|diff> ..." >&2
+    exit 2
+fi
+
+sub=$1
+shift
+case "$sub" in
+    md|text|links|audit|diff)
+        exec "$here/snapart" "$sub" "$@"
+        ;;
+    *)
+        echo "snapextract: subcomando desconocido '$sub' (usa md, text, links, audit o diff)" >&2
+        exit 2
+        ;;
+esac

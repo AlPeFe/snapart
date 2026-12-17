@@ -1,0 +1,6 @@
+#!/bin/sh
+# snapprobe — sondeo previo a la captura (status, SSR vs SPA, WAF, nav, sitemap).
+# Devuelve JSON compacto con --json (por defecto si no se pasan flags de formato).
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec "$here/snapart" probe "$@"

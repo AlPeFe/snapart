@@ -61,10 +61,13 @@ if [ "$DO_SKILL" = 1 ]; then
       [ -n "$d" ] || continue
       mkdir -p "$d/snapart/scripts"
       cp "$SRC/skill/SKILL.md" "$d/snapart/SKILL.md"
-      cp "$SRC/skill/scripts/snapart" "$d/snapart/scripts/snapart"
-      cp "$SRC/skill/scripts/snapserve" "$d/snapart/scripts/snapserve"
-      chmod 0755 "$d/snapart/scripts/snapart" "$d/snapart/scripts/snapserve"
-      echo "✓ skill      $d/snapart/SKILL.md (+ scripts/snapart, scripts/snapserve)"
+      for sc in snapart snapserve snapprobe snapextract; do
+        if [ -f "$SRC/skill/scripts/$sc" ]; then
+          cp "$SRC/skill/scripts/$sc" "$d/snapart/scripts/$sc"
+          chmod 0755 "$d/snapart/scripts/$sc"
+        fi
+      done
+      echo "✓ skill      $d/snapart/SKILL.md (+ scripts/snapart, snapserve, snapprobe, snapextract)"
     done
     IFS=$OLD_IFS
   fi

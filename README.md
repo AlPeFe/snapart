@@ -71,6 +71,27 @@ snapart create https://mi-sitio.example --from-dir ./carpeta --kind site --label
 
 ---
 
+## Sondeo, extracción offline y seguridad
+
+Antes de capturar o al analizar snapshots existentes (especialmente desde agentes de IA):
+
+```bash
+snapart probe https://example.com --json             # detecta SSR vs SPA, WAF/403, <nav> y sitemap.xml
+snapart create https://example.com --engine chromium # captura DOM con JS usando Chromium headless (sin Node)
+snapart audit <ref>                                  # comprueba texto visible, SPA vacía, bloqueo o refs rotas
+snapart md <ref> --max-chars 12000                   # extrae Markdown limpio offline (sin red)
+snapart text <ref>                                   # extrae texto plano limpio offline
+snapart links <ref> --internal --json                # extrae enlaces del snapshot
+snapart diff <ref1> <ref2> --text                    # compara ficheros y texto entre dos snapshots
+```
+
+Seguridad integrada:
+- **Protección SSRF**: `probe` y `create` solo aceptan `http://` / `https://` y bloquean destinos privados, loopback y metadatos cloud (`localhost`, `127.0.0.1`, `169.254.169.254`, RFC1918), incluidas redirecciones. Usa `--allow-private` solo para capturas locales/LAN intencionadas.
+- **Sin persistencia de secretos**: `--header` y `--cookies` se validan (anti-CRLF) y nunca se escriben en `manifest.json`.
+- **Contención de archivos y HTTP**: bloqueo de Zip Slip y symlinks fuera de `--from-dir`, límite de 32 MiB en `manifest.json`, y cabeceras `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` y CSP estricta en el catálogo.
+
+---
+
 ## Ver, servir y explorar tus snapshots
 
 ```bash
@@ -127,8 +148,10 @@ Para leer, verificar, extraer y servir `.snap` **no necesitas instalar nada** ap
 
 `./install.sh` instala automáticamente la skill unificada ([skill/SKILL.md](skill/SKILL.md)) en los harnesses detectados (`~/.claude/skills`, `~/.codex/skills`, `~/.hermes/skills`, `~/.agents/skills`, `~/.config/opencode/skill`).
 
-La skill incluye dos runners autocontenidos:
+La skill incluye cuatro runners autocontenidos:
 - `skill/scripts/snapart`: ejecuta el CLI completo y detecta `snapview` automáticamente.
+- `skill/scripts/snapprobe`: sondeo rápido previo a la captura (SSR/SPA, WAF, `<nav>`, `sitemap.xml`).
+- `skill/scripts/snapextract`: extracción offline sobre `.snap` (`md`, `text`, `links`, `audit`, `diff`).
 - `skill/scripts/snapserve`: arranca el servidor HTTP directamente en Go (`snapview`) con fallback automático a Python (soporta tanto un artefacto concreto como `--catalog`).
 
 ---
