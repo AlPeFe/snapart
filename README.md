@@ -156,9 +156,23 @@ La skill incluye cuatro runners autocontenidos:
 
 ---
 
-## Configuración
+## Dónde se guardan los snapshots y configuración
 
-Prioridad: **variables de entorno > `config.json` > autodetección**.
+Por defecto, los `.snap` se guardan en el directorio estándar de datos de usuario de cada sistema operativo (con permisos `0700`/`0600` solo para tu usuario en Linux/macOS):
+
+| SO | Store por defecto | `config.json` por defecto |
+|---|---|---|
+| **Linux** | `~/.local/share/snapart/store` (`$XDG_DATA_HOME/snapart/store`) | `~/.config/snapart/config.json` |
+| **macOS** | `~/Library/Application Support/snapart/store` | `~/Library/Application Support/snapart/config.json` |
+| **Windows** | `%LOCALAPPDATA%\snapart\store` | `%LOCALAPPDATA%\snapart\config.json` |
+
+Prioridad: **`--store <ruta>` > variables de entorno > `config.json` > defecto del SO**.
+
+```bash
+snapart config                                  # muestra dónde guarda los snaps y config.json
+snapart config --store ~/Documents/snapstore    # cambia el store por defecto (agnóstico al SO)
+snapart --store ./mi-store ls                   # usa un store puntual sin tocar variables de entorno
+```
 
 | Ajuste | Variable de entorno | Clave en `config.json` |
 |---|---|---|
@@ -167,15 +181,6 @@ Prioridad: **variables de entorno > `config.json` > autodetección**.
 | Binario de `single-file-cli` | `SNAPART_SINGLE_FILE` | `single_file` |
 | Binario nativo Go (`snapview`) | `SNAPART_SNAPVIEW` | `snapview` |
 | Ruta de `config.json` | `SNAPART_CONFIG` | — |
-
-Ubicación por defecto de `config.json`:
-- **Linux**: `$XDG_CONFIG_HOME/snapart/config.json` (`~/.config/snapart/config.json`)
-- **macOS**: `~/Library/Application Support/snapart/config.json`
-- **Windows**: `%LOCALAPPDATA%\snapart\config.json`
-
-```json
-{"store": "/srv/snapstore", "chrome": "/usr/bin/chromium"}
-```
 
 ---
 

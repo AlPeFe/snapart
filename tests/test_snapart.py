@@ -638,6 +638,37 @@ class SnapartTestCase(unittest.TestCase):
         self.assertEqual(diff["modified"], ["index.html"])
         self.assertTrue(any("Primer párrafo" in ln for ln in diff["text_diff"]))
 
+    def test_global_store_flag_config_command_and_posix_perms(self):
+        custom_store = self.tmp / "custom-store"
+        cfg_file = self.tmp / "cfg" / "config.json"
+
+        # 1) --store global anula SNAPSTORE sin tocar el store por defecto
+        r = run_cli(self.store, "--store", str(custom_store), "create", "https://example.com/c",
+                    "--from-dir", str(self.site), "--kind", "site")
+        self.assertIn("✓", r.stdout)
+        self.assertTrue((custom_store / "index.json").is_file())
+        self.assertFalse((self.store / "index.json").exists())
+
+        if os.name != "nt":
+            self.assertEqual(custom_store.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((custom_store / "index.json").stat().st_mode & 0o777, 0o600)
+            snaps = list((custom_store / "objects").rglob("*.snap"))
+            self.assertEqual(len(snaps), 1)
+            self.assertEqual(snaps[0].stat().st_mode & 0o777, 0o600)
+
+        # 2) snapart config --store escribe config.json de forma agnóstica al SO
+        env = os.environ.copy()
+        env.pop("SNAPSTORE", None)
+        env["SNAPART_CONFIG"] = str(cfg_file)
+        proc = subprocess.run(
+            [sys.executable, str(CLI), "config", "--store", str(custom_store), "--json"],
+            env=env, capture_output=True, text=True, check=True,
+        )
+        data = json.loads(proc.stdout)
+        self.assertEqual(Path(data["store"]).resolve(), custom_store.resolve())
+        self.assertTrue(cfg_file.is_file())
+        self.assertEqual(json.loads(cfg_file.read_text(encoding="utf-8"))["store"], str(custom_store.resolve()))
+
 
 if __name__ == "__main__":
     unittest.main()

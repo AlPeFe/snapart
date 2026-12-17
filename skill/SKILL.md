@@ -153,9 +153,31 @@ scripts/snapart rm <ref>                         # delete artifact, index entry 
 scripts/snapart sizes                            # raw vs packed disk usage
 ```
 
-## Configuration
+## Where snapshots are stored (OS-agnostic)
 
-Precedence: **environment > `config.json` > auto-detection**.
+By default, `.snap` artifacts are stored in the standard user-data directory for each OS (never scattered inside the user's current project repo unless explicitly requested):
+
+| OS | Default store | Default `config.json` |
+|---|---|---|
+| **Linux** | `$XDG_DATA_HOME/snapart/store` (`~/.local/share/snapart/store`) | `~/.config/snapart/config.json` |
+| **macOS** | `~/Library/Application Support/snapart/store` | `~/Library/Application Support/snapart/config.json` |
+| **Windows** | `%LOCALAPPDATA%\snapart\store` | `%LOCALAPPDATA%\snapart\config.json` |
+
+Precedence: **`--store <dir>` flag > `SNAPSTORE` env > `config.json` > OS default**.
+
+```bash
+# Inspect resolved store & config paths on any OS
+scripts/snapart config
+
+# Change default store permanently on any OS (writes config.json automatically)
+scripts/snapart config --store ~/Documents/snapstore
+
+# Use a per-project or custom store for one command (works identically on Linux/macOS/Windows)
+scripts/snapart --store ./.snapstore create https://example.com --depth 1
+```
+
+- On POSIX (Linux/macOS), store directories are created `0700` and `.snap`/`index.json` files `0600` (owner-only).
+- On native Windows without a POSIX shell (`sh`), run `python snapart ...` directly instead of `scripts/snapart`.
 
 | setting | env | config key |
 |---|---|---|
@@ -164,8 +186,6 @@ Precedence: **environment > `config.json` > auto-detection**.
 | single-file binary | `SNAPART_SINGLE_FILE` | `single_file` |
 | Go server binary | `SNAPART_SNAPVIEW` | `snapview` |
 | config file | `SNAPART_CONFIG` | — |
-
-`config.json` lives at `$XDG_CONFIG_HOME/snapart/config.json`, `~/Library/Application Support/snapart/config.json` (macOS), or `%LOCALAPPDATA%\snapart\config.json` (Windows). Default store: `$XDG_DATA_HOME/snapart/store`.
 
 ## Rules that keep the format intact
 

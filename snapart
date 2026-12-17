@@ -152,9 +152,31 @@ def sha256_file(p: Path, chunk: int = 1 << 20) -> str:
     return h.hexdigest()
 
 
+def _set_store(path: str | Path) -> None:
+    global STORE, OBJECTS, TMP, REFS, INDEX, LOCK
+    STORE = Path(path).expanduser().resolve()
+    OBJECTS = STORE / "objects"
+    TMP = STORE / "tmp"
+    REFS = STORE / "refs"
+    INDEX = STORE / "index.json"
+    LOCK = STORE / ".lock"
+    os.environ["SNAPSTORE"] = str(STORE)
+
+
+def _chmod_private(p: Path, is_dir: bool = False) -> None:
+    """Restringe permisos a solo propietario en POSIX (0700 dirs, 0600 ficheros); no-op en Windows."""
+    if os.name == "nt":
+        return
+    try:
+        os.chmod(p, 0o700 if is_dir else 0o600)
+    except OSError:
+        pass
+
+
 def ensure_store() -> None:
     for d in (STORE, OBJECTS, TMP, REFS):
         d.mkdir(parents=True, exist_ok=True)
+        _chmod_private(d, is_dir=True)
     if not INDEX.exists():
         write_index([])
 
@@ -194,6 +216,7 @@ def write_index(items: list[dict]) -> None:
         json.dump(payload, fh, ensure_ascii=False, indent=1)
         fh.flush()
         os.fsync(fh.fileno())
+    _chmod_private(tmp, is_dir=False)
     os.replace(tmp, INDEX)
 
 
@@ -1207,6 +1230,7 @@ def create(url: str | None, kind: str = "page", level: int | None = None, from_d
                 pack_sha = sha256_file(dest)
                 entry_src = existing_manifest
             else:
+                _chmod_private(final_tmp, is_dir=False)
                 os.replace(final_tmp, dest)      # <- atómico
                 entry_src = manifest
             items = read_index()
@@ -2675,6 +2699,44 @@ def cmd_selftest(args) -> None:
     raise SystemExit(1 if bad else 0)
 
 
+def cmd_config(args) -> None:
+    """Inspecciona o actualiza config.json de forma agnóstica al SO (Linux/macOS/Windows)."""
+    cfg = load_config()
+    changed = False
+    if args.set_store:
+        target = str(Path(args.set_store).expanduser().resolve())
+        cfg["store"] = target
+        _set_store(target)
+        changed = True
+    elif args.clear_store:
+        cfg.pop("store", None)
+        changed = True
+    if changed:
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _chmod_private(CONFIG_PATH.parent, is_dir=True)
+        CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _chmod_private(CONFIG_PATH, is_dir=False)
+    payload = {
+        "os": sys.platform,
+        "config_path": str(CONFIG_PATH),
+        "config_exists": CONFIG_PATH.exists(),
+        "store": str(STORE),
+        "store_source": (
+            "flag/env" if os.environ.get("SNAPSTORE")
+            else ("config.json" if cfg.get("store") else "os-default")
+        ),
+        "config": cfg,
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    print(f"store:   {payload['store']}  ({payload['store_source']})")
+    print(f"config:  {payload['config_path']}{'' if payload['config_exists'] else ' (no existe)'}")
+    if cfg:
+        for k, v in sorted(cfg.items()):
+            print(f"  {k}: {v}")
+
+
 def cmd_sizes(args) -> None:
     items = read_index()
     raw = sum(i.get("total_bytes") or 0 for i in items)
@@ -2690,6 +2752,7 @@ def cmd_sizes(args) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(prog="snapart", description="Snapshots web como artefactos atómicos.")
     ap.add_argument("--version", action="version", version=f"snapart {VERSION}")
+    ap.add_argument("--store", help="ruta del store de snapshots (anula SNAPSTORE y config.json)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("create", help="captura y empaqueta")
@@ -2826,7 +2889,15 @@ def main() -> None:
     sz = sub.add_parser("sizes", help="cuánto ocupa")
     sz.set_defaults(func=cmd_sizes)
 
+    cfgp = sub.add_parser("config", help="ver o configurar la ruta del store (agnóstico al SO)")
+    cfgp.add_argument("--store", dest="set_store", help="fijar el directorio del store en config.json")
+    cfgp.add_argument("--clear-store", action="store_true", help="volver al store por defecto del SO")
+    cfgp.add_argument("--json", action="store_true")
+    cfgp.set_defaults(func=cmd_config)
+
     args = ap.parse_args()
+    if args.store:
+        _set_store(args.store)
     args.func(args)
 
 
