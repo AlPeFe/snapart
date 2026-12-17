@@ -23,7 +23,7 @@
     <img src="assets/promo.gif" alt="snapart — demo promocional" width="800">
   </a>
   <br>
-  <sub><a href="assets/promo.mp4">Ver vídeo HD (1280×720 MP4)</a></sub>
+  <sub><a href="assets/promo.mp4">Ver vídeo HD con voz (1280×720 MP4)</a></sub>
 </p>
 
 **snapart** archiva páginas y sitios web como artefactos inmutables de un solo archivo (`.snap`). Por dentro es un **ZIP estándar** con un `manifest.json` y hashes SHA-256: puedes abrirlo en tu navegador al instante sin extraer nada a disco, moverlo por USB/NAS/S3 o inspeccionarlo con cualquier programa de ZIP.
