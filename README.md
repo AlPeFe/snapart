@@ -23,7 +23,7 @@
     <img src="assets/promo.gif" alt="snapart — demo promocional" width="800">
   </a>
   <br>
-  <sub><a href="assets/promo.mp4">Ver vídeo HD con voz (1280×720 MP4)</a></sub>
+  <sub>Vídeo HD con voz (1280×720 MP4): <a href="assets/promo.mp4">Español</a> · <a href="assets/promo-en.mp4">English</a></sub>
 </p>
 
 **snapart** archiva páginas y sitios web como artefactos inmutables de un solo archivo (`.snap`). Por dentro es un **ZIP estándar** con un `manifest.json` y hashes SHA-256: puedes abrirlo en tu navegador al instante sin extraer nada a disco, moverlo por USB/NAS/S3 o inspeccionarlo con cualquier programa de ZIP.
@@ -236,7 +236,8 @@ snapart/
 │   └── scripts/             # runners portables (snapart y snapserve)
 ├── assets/
 │   ├── logo.svg             # cabecera y emblema (línea ARC)
-│   ├── promo.mp4            # vídeo promocional HD (1280×720, H.264)
+│   ├── promo.mp4            # vídeo promocional HD con voz ES (1280×720, H.264)
+│   ├── promo-en.mp4         # vídeo promocional HD con voz EN (1280×720, H.264)
 │   └── promo.gif            # vista previa animada para GitHub README
 ├── tests/                   # pruebas unitarias y de integración (stdlib)
 ├── docs/                    # DESIGN.md y USAGE.md
