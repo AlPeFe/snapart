@@ -18,6 +18,14 @@
 
 ---
 
+<p align="center">
+  <a href="assets/promo.mp4">
+    <img src="assets/promo.gif" alt="snapart — demo promocional" width="800">
+  </a>
+  <br>
+  <sub><a href="assets/promo.mp4">Ver vídeo HD (1280×720 MP4)</a></sub>
+</p>
+
 **snapart** archiva páginas y sitios web como artefactos inmutables de un solo archivo (`.snap`). Por dentro es un **ZIP estándar** con un `manifest.json` y hashes SHA-256: puedes abrirlo en tu navegador al instante sin extraer nada a disco, moverlo por USB/NAS/S3 o inspeccionarlo con cualquier programa de ZIP.
 
 - **Un solo fichero por captura**: fácil de guardar, compartir o respaldar.
@@ -226,7 +234,10 @@ snapart/
 ├── skill/
 │   ├── SKILL.md             # skill unificada: captura + servido rápido
 │   └── scripts/             # runners portables (snapart y snapserve)
-├── assets/logo.svg          # cabecera y emblema (línea ARC)
+├── assets/
+│   ├── logo.svg             # cabecera y emblema (línea ARC)
+│   ├── promo.mp4            # vídeo promocional HD (1280×720, H.264)
+│   └── promo.gif            # vista previa animada para GitHub README
 ├── tests/                   # pruebas unitarias y de integración (stdlib)
 ├── docs/                    # DESIGN.md y USAGE.md
 └── install.sh               # instalador sin dependencias
