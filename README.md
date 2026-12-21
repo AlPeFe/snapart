@@ -12,7 +12,7 @@
   </a>
   <img src="https://img.shields.io/badge/python-3.10%2B-161715?labelColor=8cc8ff" alt="Python 3.10+">
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/licencia-MIT-161715?labelColor=2aa36b" alt="Licencia MIT">
+    <img src="https://img.shields.io/badge/licencia-MITNC--1.0-161715?labelColor=2aa36b" alt="Licencia MITNC-1.0">
   </a>
 </p>
 
@@ -247,4 +247,4 @@ snapart/
 
 ## Licencia
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE)

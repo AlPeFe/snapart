@@ -2,7 +2,7 @@
 name: snapart
 description: Use when a task must archive a web page or site as a portable, verifiable .snap artifact OR serve/preview an existing .snap over fast HTTP without extracting (Go snapview server with automatic Python fallback). Works across any agent harness.
 version: 1.0.0
-license: MIT
+license: LicenseRef-MITNC-1.0
 ---
 
 # snapart — capture web snapshots & serve them fast
